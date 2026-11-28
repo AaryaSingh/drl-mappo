@@ -1,3 +1,25 @@
-# DRL MAPPO
+# DRL MAPPO — interaction-aware policy optimization
 
-Research on simultaneous policy updates in cooperative multi-agent PPO.
+Research question: when do independent simultaneous PPO updates cease to approximate joint policy improvement, and can inexpensive interaction diagnostics detect those cases beyond team KL?
+
+## Phase 0: exact games (implemented)
+
+CPU-only, binary-action, cooperative one-step games with additive, pairwise and optional three-way reward terms. We compare an additive importance-ratio surrogate (G1), its second-order correction (G2), and the full joint importance-ratio estimator against an exact expected-return oracle. Candidate policies are generated at matched old-to-new team KL. Both random and old-policy gradient-aligned proposals are included; these are not trained PPO policies.
+
+```bash
+uv sync
+uv run pytest -q
+uv run python -m ia_mappo.sweep --output results/smoke --agents 2 4 --topologies chain --couplings 0 1 --kl 0.02 0.1 --trials 4 --samples 512 --repeats 3
+uv run python -m ia_mappo.sweep --output results/phase0
+```
+
+Outputs: config.json (including seed), trials.csv (one row per candidate and independent MC batch), summary.csv (grouped RMSE, bias, sign errors, false-accept rates and sampling uncertainty). Results are generated locally, not committed. Use the same seed/config for reproducibility. All rewards and advantages are unnormalized; the exact old expected reward is the baseline. A positive exact gain is an improvement; zero is treated as non-harmful, with a configurable numerical tolerance.
+
+## Research gates
+
+1. Exact algebra: additive games have no higher-order correction; pairwise games have zero expected order >=3 residual. Three-way games are a deliberate negative control.
+2. Statistical utility: at matched KL and rollout budgets, G2 must reduce error or harmful-update prediction failures relative to G1, not merely outperform it with oracle expectations.
+3. Real training: instrument recurrent MAPPO without changing the actor, critic or update; preserve joint transition alignment and evaluate candidate checkpoints on paired independent rollouts.
+4. Intervention: compare identical candidate updates and retry budgets with first-order/ KL-only acceptance versus interaction-aware acceptance.
+
+See [research protocol](docs/research.md). No MAPPO performance claims are made by Phase 0.
