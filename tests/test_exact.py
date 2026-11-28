@@ -21,7 +21,7 @@ def test_enumerated_importance_expansion(triple):
     rng = np.random.default_rng(7)
     game = make_game(4, "dense", 2., triple, rng)
     old = np.array([.2,.4,.7,.8])
-    new = np.array([.3,.6,.5,.9])
+    new = np.array([.3,.6,.5,.85])
     a = np.array(list(product([0,1], repeat=4)))
     log_old = log_probs(a, old)
     w = np.exp(log_old.sum(axis=1))
