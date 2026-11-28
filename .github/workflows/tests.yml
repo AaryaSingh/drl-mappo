@@ -1,0 +1,22 @@
+name: CPU diagnostics
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e . pytest
+      - run: python -m pytest -q
+      - run: python -m ia_mappo.sweep --output results/smoke --agents 2 4 --topologies chain --couplings 0 1 --triple 0 1 --kl 0.02 --trials 2 --samples 128 --repeats 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-results
+          path: results/smoke/
