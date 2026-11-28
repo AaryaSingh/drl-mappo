@@ -1,0 +1,19 @@
+[project]
+name = "ia-mappo"
+version = "0.1.0"
+description = "Interaction diagnostics for cooperative PPO"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26,<3"]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
