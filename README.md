@@ -11,9 +11,10 @@ uv sync
 uv run pytest -q
 uv run python -m ia_mappo.sweep --output results/smoke --agents 2 4 --topologies chain --couplings 0 1 --kl 0.02 0.1 --trials 4 --samples 512 --repeats 3
 uv run python -m ia_mappo.sweep --output results/phase0
+uv run python -m ia_mappo.analysis --input results/phase0 --output results/phase0/analysis
 ```
 
-Outputs: config.json (including seed), trials.csv (one row per candidate and independent MC batch), summary.csv (grouped RMSE, bias, sign errors, false-accept rates and sampling uncertainty). Results are generated locally, not committed. Use the same seed/config for reproducibility. All rewards and advantages are unnormalized; the exact old expected reward is the baseline. A positive exact gain is an improvement; zero is treated as non-harmful, with a configurable numerical tolerance.
+Outputs: config.json (including seed), trials.csv (one row per candidate and independent MC batch), summary.csv (grouped RMSE, bias, sign errors, false-accept rates and sampling uncertainty). The analysis command writes stratified bootstrap tables, paired comparisons, PDF/PNG figures, and `report.md` to `results/phase0/analysis/` without modifying the sweep outputs (see [Phase 0 analysis guide](docs/phase0_analysis.md)). Results are generated locally, not committed. Use the same seed/config for reproducibility. All rewards and advantages are unnormalized; the exact old expected reward is the baseline. A positive exact gain is an improvement; zero is treated as non-harmful, with a configurable numerical tolerance.
 
 ## Research gates
 
