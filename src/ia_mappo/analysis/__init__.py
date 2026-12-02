@@ -21,7 +21,7 @@ from .figures import generate_figures, generate_phase05_figures
 from .heldout import evaluate_heldout_models, make_candidate_folds
 from .pr3_figures import generate_pr3_figures
 from .pr3_report import render_pr3_report
-from .pr3_stats import analyze_additive_cov_suite, run_pr3_analysis, validate_pr3_table
+from .pr3_stats import CANONICAL_PR3_SUITES, analyze_additive_cov_suite, run_pr3_analysis, validate_pr3_table
 from .report import render_report
 from .shrinkage import (
     SHRINKAGE_ESTIMATORS,
@@ -50,6 +50,7 @@ from .validation import (
 )
 
 __all__ = [
+    "CANONICAL_PR3_SUITES",
     "ESTIMATORS",
     "KEYS",
     "METHODS",
@@ -213,6 +214,7 @@ def run_pr3_all(
     n_boot: int = 2000,
     seed: int = 0,
     tol: float = 1e-10,
+    allow_partial: bool = False,
 ) -> dict[str, Any]:
     """Run full PR #3 statistical analysis, Section 23 PDF/PNG figures, and Section 27D report."""
     phase0_checks = None
@@ -221,7 +223,14 @@ def run_pr3_all(
         p0_sum = load_summary(phase0_dir / "summary.csv") if (phase0_dir / "summary.csv").is_file() else None
         phase0_checks, _ = validate_all(p0_trials, summary_rows=p0_sum, check_invariants=True, tol=tol)
 
-    res = run_pr3_analysis(suite_dirs=suite_dirs, output_dir=output_dir, n_boot=n_boot, seed=seed, tol=tol)
+    res = run_pr3_analysis(
+        suite_dirs=suite_dirs,
+        output_dir=output_dir,
+        n_boot=n_boot,
+        seed=seed,
+        tol=tol,
+        allow_partial=allow_partial,
+    )
     fig_manifest = generate_pr3_figures(res, output_dir / "figures")
     report_text = render_pr3_report(res, phase0_checks=phase0_checks)
     (output_dir / "report.md").write_text(report_text)

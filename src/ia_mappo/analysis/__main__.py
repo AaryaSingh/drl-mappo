@@ -17,6 +17,11 @@ def main() -> None:
         default=None,
         help="Optional PR #3 suite dirs as name=path pairs (e.g. sample_scaling=results/pr3_sample_scaling)",
     )
+    p.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Allow PR #3 analysis to continue if some requested suite artifacts are missing (flagging them in report.md).",
+    )
     p.add_argument("--output", type=Path, default=Path("results/phase0/analysis"))
     p.add_argument("--bootstrap", type=int, default=2000)
     p.add_argument("--folds", type=int, default=5)
@@ -39,6 +44,7 @@ def main() -> None:
             n_boot=args.bootstrap,
             seed=args.seed,
             tol=args.tol,
+            allow_partial=args.allow_partial,
         )
         print(f"Wrote PR #3 analysis, {len(res['figures'])} figures (PDF+PNG), and report.md to {args.output}")
         return

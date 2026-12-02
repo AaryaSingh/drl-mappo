@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from ia_mappo.analysis import (
+    CANONICAL_PR3_SUITES,
     TrialTable,
     analyze_stratum,
     benjamini_hochberg,
@@ -20,9 +21,11 @@ from ia_mappo.analysis import (
     make_bootstrap_weights,
     make_candidate_folds,
     paired_cluster_ttest_pvalue,
+    render_pr3_report,
     render_report,
     run_analysis,
     run_pr3_all,
+    run_pr3_analysis,
     validate_pr3_table,
     validate_trials,
     verify_summary_consistency,
@@ -560,19 +563,100 @@ def test_pr3_pipeline_reproducibility_and_validation(tmp_path: Path):
     with pytest.raises(ValueError, match="zero-I2"):
         validate_pr3_table(bad_rel)
 
-    # Full analysis, all 6 Section 23 figures, and dynamic report
+    # Deliberately violated functional ANOVA bound must cause validate_pr3_table to fail fast
+    bad_flag = dict(t_loaded)
+    bad_flag["anova_bound_satisfied"] = t_loaded["anova_bound_satisfied"].copy()
+    bad_flag["anova_bound_satisfied"][0] = False
+    with pytest.raises(ValueError, match="ANOVA"):
+        validate_pr3_table(bad_flag)
+
+    bad_bound = dict(t_loaded)
+    bad_bound["oracle_remainder"] = t_loaded["oracle_remainder"].copy()
+    bad_bound["true_gain"] = t_loaded["true_gain"].copy()
+    bad_bound["oracle_remainder"][0] = float(bad_bound["anova_r3_bound"][0]) + 0.05
+    bad_bound["true_gain"][0] = float(bad_bound["oracle_g2"][0]) + float(bad_bound["oracle_remainder"][0])
+    with pytest.raises(ValueError, match="ANOVA"):
+        validate_pr3_table(bad_bound)
+
+    # Requested missing suite fails fast unless allow_partial=True
+    with pytest.raises(FileNotFoundError, match="sample_scaling"):
+        run_pr3_all(
+            suite_dirs={"pilot": tmp_path / "run1", "sample_scaling": tmp_path / "missing_suite"},
+            output_dir=tmp_path / "pr3_fail_missing",
+            n_boot=10,
+            seed=0,
+        )
+
+    # Partial pilot-only analysis succeeds and explicitly flags missing canonical suites & partial gate
     out_dir = tmp_path / "pr3_analysis"
     ana = run_pr3_all(
-        suite_dirs={"pilot": tmp_path / "run1"},
+        suite_dirs={"pilot": tmp_path / "run1", "sample_scaling": tmp_path / "missing_suite"},
         output_dir=out_dir,
         n_boot=25,
         seed=0,
+        allow_partial=True,
     )
     assert len(ana["figures"]) == 6
     for finfo in ana["figures"]:
         for ext in ("pdf", "png"):
             assert (out_dir / "figures" / f"{finfo['figure']}.{ext}").is_file()
     report_md = (out_dir / "report.md").read_text()
-    assert "## 14. Recommended Next Research Step" in report_md
+    assert "## 14. Programmatic Research Decision Gates (Non-Prescriptive)" in report_md
+    assert "INCOMPLETE_SUITES_PARTIAL_ONLY" in report_md
+    assert "Partial Suite Coverage" in report_md
+    for missing_suite in ("additive_covariance", "sample_scaling", "higher_order", "team_scaling"):
+        assert missing_suite in ana["meta"]["suite_coverage"]["missing_canonical_suites"]
+        assert missing_suite in report_md
     assert (out_dir / "pr3_matched_coverage.csv").is_file()
     assert (out_dir / "pr3_decision_penalties.csv").is_file()
+    assert (out_dir / "pr3_paired_contrasts.csv").is_file()
+    assert (out_dir / "pr3_interval_coverage.csv").is_file()
+
+
+def test_pr3_report_gate_stops_when_cov_pp_fails(tmp_path: Path):
+    base_cfg = {
+        "name": "mini_gate",
+        "seed": 17,
+        "output": str(tmp_path / "run_gate"),
+        "tol": 1e-10,
+        "ref_oracle_samples": 128,
+        "bootstrap_trans_reps": 0,
+        "factorial": {
+            "enabled": True,
+            "agents": [4],
+            "topologies": ["chain"],
+            "coupling_triple_pairs": [[1.0, 0.0]],
+            "kl_targets": [0.05],
+            "directions": ["gradient"],
+            "norm_modes": ["unit_var"],
+            "kl_regime": "fixed_team",
+            "reference_n": 4,
+            "samples": [64],
+            "train_trials": 2,
+            "val_trials": 1,
+            "test_trials": 2,
+            "repeats": 1,
+        },
+    }
+    run_pr3_config(base_cfg)
+    raw_res = run_pr3_analysis({"pilot": tmp_path / "run_gate"}, tmp_path / "ana_gate", n_boot=15, seed=0)
+
+    # Simulate complete suites where cov_pp degrades vs G2
+    raw_res["meta"]["suite_coverage"] = {
+        "canonical_suites": list(CANONICAL_PR3_SUITES),
+        "requested_suites": list(CANONICAL_PR3_SUITES),
+        "present_suites": list(CANONICAL_PR3_SUITES),
+        "missing_requested_suites": [],
+        "missing_canonical_suites": [],
+        "is_complete_phase05": True,
+        "allow_partial": False,
+    }
+    for r in raw_res["stratified"]:
+        if r["stratum"] == "overall" and r["estimator"] == "cov_pp":
+            r["d_rmse_vs_g2"] = 0.015
+            r["d_rmse_vs_g2_ci_lo"] = 0.005
+            r["d_rmse_vs_g2_ci_hi"] = 0.025
+    neg_md = render_pr3_report(raw_res)
+    assert "STOP_ESTIMATION_GATE_FAILED" in neg_md
+    assert "Do NOT proceed to downstream MAPPO instrumentation" in neg_md
+    assert "ALL_GATES_PASSED" not in neg_md

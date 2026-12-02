@@ -15,6 +15,19 @@ from .heldout import _auprc, _auroc, _calibration_line, _ece, _fit_logistic, _fi
 from ..shrinkage import fit_global_lambda, fit_stratum_lambda, vectorized_lambda_cov_pp, vectorized_lambda_pp
 
 
+CANONICAL_PR3_SUITES: tuple[str, ...] = (
+    "pilot",
+    "additive_covariance",
+    "sample_scaling",
+    "higher_order",
+    "team_scaling",
+)
+
+
+def _expected_suite_artifact(suite_name: str) -> str:
+    return "additive_cov.csv" if suite_name == "additive_covariance" else "trials.csv"
+
+
 def _read_csv_dicts(path: Path) -> list[dict[str, Any]]:
     with Path(path).open(newline="") as f:
         return list(csv.DictReader(f))
@@ -196,6 +209,15 @@ def validate_pr3_table(t: dict[str, Any], tol: float = 1e-8) -> dict[str, Any]:
     if len(set(keys)) != len(keys):
         raise ValueError("Duplicate (trial, samples, replicate) row in PR #3 table")
 
+    # Fail-fast enforcement of the functional ANOVA remainder bound
+    if not np.all(t["anova_bound_satisfied"]):
+        n_bad = int(np.sum(~t["anova_bound_satisfied"]))
+        raise ValueError(f"Functional ANOVA remainder bound failed flag check on {n_bad} row(s)")
+    bound_tol = max(float(tol), 1e-9)
+    if np.any(np.abs(t["oracle_remainder"]) > t["anova_r3_bound"] + bound_tol):
+        max_exc = float(np.max(np.abs(t["oracle_remainder"]) - t["anova_r3_bound"]))
+        raise ValueError(f"Functional ANOVA remainder |R3| exceeds upper bound by {max_exc:.3e}")
+
     # Undefined rel_trunc_err_r3_over_i2 where |I2| <= 1e-12 must stay NaN/None, not 0
     zero_i2 = np.abs(t["oracle_pair"]) <= 1e-12
     if np.any(zero_i2 & np.isfinite(t["rel_trunc_err_r3_over_i2"])):
@@ -206,6 +228,7 @@ def validate_pr3_table(t: dict[str, Any], tol: float = 1e-8) -> dict[str, Any]:
         "n_candidates": int(np.unique(t["trial"]).size),
         "n_groups": int(np.unique(t["group_id"]).size),
         "max_kl_err": float(np.max(np.abs(t["team_kl"] - t["kl_target"]))),
+        "max_anova_excess": float(np.max(np.abs(t["oracle_remainder"]) - t["anova_r3_bound"])),
         "anova_bound_ok_frac": float(np.mean(t["anova_bound_satisfied"])),
         "joint_is_valid_frac": float(np.mean(t["joint_is_valid"])),
     }
@@ -1122,7 +1145,149 @@ def _summarize_truncation_and_scaling(
     return trunc_rows, scaling_rows
 
 
-def _combine_tables(paths: list[Path]) -> dict[str, Any]:
+def _compute_paired_and_interval_diagnostics(
+    t: dict[str, Any],
+    test_idx: np.ndarray,
+    preds_test: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]],
+    boot_w: np.ndarray,
+    row_to_grp: np.ndarray,
+    tol: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Compute key paired cluster-bootstrap contrasts and empirical 95% interval coverage."""
+    ord_mask = t["suite"][test_idx] != "gradient_overshoot_stress"
+    if not ord_mask.any():
+        ord_mask = np.ones(test_idx.size, dtype=bool)
+    loc = np.flatnonzero(ord_mask)
+    grows = test_idx[loc]
+    y = t["true_gain"][grows]
+    harm = y < -tol
+    grps_sub, inv_g = np.unique(row_to_grp[grows], return_inverse=True)
+    n_g = int(grps_sub.size)
+    w = boot_w[:, grps_sub] if boot_w.shape[0] > 0 else np.empty((0, n_g))
+    has_boot = w.shape[0] > 0
+    n_b_g = np.bincount(inv_g, minlength=n_g).astype(np.float64)
+    n_h_g = np.bincount(inv_g, weights=harm.astype(np.float64), minlength=n_g)
+    b_rows = (w @ n_b_g) if has_boot else np.empty(0)
+    b_harm = (w @ n_h_g) if has_boot else np.empty(0)
+
+    def _rmse_boot(est: str) -> tuple[float, np.ndarray]:
+        err = preds_test[est][0][loc] - y
+        pt = float(math.sqrt(float(np.mean(err * err))))
+        if not has_boot:
+            return pt, np.empty(0)
+        b_vals = np.sqrt(safe_div(w @ np.bincount(inv_g, weights=err * err, minlength=n_g), b_rows))
+        return pt, b_vals
+
+    def _far_boot(est: str) -> tuple[float | None, np.ndarray]:
+        if not harm.any():
+            return None, np.empty(0)
+        acc_h = (preds_test[est][0][loc] > 0.0) & harm
+        pt = float(np.mean(acc_h[harm]))
+        if not has_boot:
+            return pt, np.empty(0)
+        b_vals = safe_div(w @ np.bincount(inv_g, weights=acc_h.astype(np.float64), minlength=n_g), b_harm)
+        return pt, b_vals
+
+    contrasts: list[dict[str, Any]] = []
+    for lhs, rhs in [
+        ("cov_pp", "g1"),
+        ("cov_pp", "g2"),
+        ("cov_pp", "pp"),
+        ("cov_pp", "fit_global"),
+        ("eb_tuned", "fit_global"),
+        ("adaptive_learned", "fit_global"),
+        ("cf_full_cov_pp", "cov_pp"),
+        ("cf_full_cov_pp", "cf_half_cov_pp"),
+        ("cf_full_cov_pp", "g2"),
+    ]:
+        if lhs not in preds_test or rhs not in preds_test:
+            continue
+        pt_l, b_l = _rmse_boot(lhs)
+        pt_r, b_r = _rmse_boot(rhs)
+        lo, hi = ci_bounds(b_l - b_r) if has_boot else (None, None)
+        far_l, bf_l = _far_boot(lhs)
+        far_r, bf_r = _far_boot(rhs)
+        flo, fhi = ci_bounds(bf_l - bf_r) if (has_boot and far_l is not None and far_r is not None) else (None, None)
+        contrasts.append({
+            "lhs": lhs,
+            "rhs": rhs,
+            "n_groups": n_g,
+            "n_batches": int(loc.size),
+            "lhs_rmse": pt_l,
+            "rhs_rmse": pt_r,
+            "d_rmse": pt_l - pt_r,
+            "d_rmse_ci_lo": lo,
+            "d_rmse_ci_hi": hi,
+            "d_far": (far_l - far_r) if (far_l is not None and far_r is not None) else None,
+            "d_far_ci_lo": flo,
+            "d_far_ci_hi": fhi,
+        })
+
+    # Empirical 95% nominal CI coverage comparing plug-in SE vs transition bootstrap SE
+    cov_rows: list[dict[str, Any]] = []
+    for est, se_type, col_boot in [
+        ("g1", "plugin", None),
+        ("g2", "plugin", None),
+        ("pp", "plugin", None),
+        ("cov_pp", "plugin", None),
+        ("cf_half_cov_pp", "plugin", None),
+        ("cf_full_cov_pp", "plugin", None),
+        ("fit_global", "plugin", None),
+        ("eb_tuned", "plugin", None),
+        ("cov_pp", "boot_trans", "se_boot_cov_pp"),
+        ("cf_full_cov_pp", "boot_trans", "se_boot_cf_full_cov_pp"),
+    ]:
+        if est not in preds_test:
+            continue
+        pred = preds_test[est][0][loc]
+        se = t[col_boot][grows] if col_boot is not None else preds_test[est][2][loc]
+        valid = np.isfinite(se)
+        if not valid.any():
+            continue
+        cov_rows.append({
+            "scope": "all_ordinary_test" if col_boot is None else "finite_boot_test",
+            "samples_bin": "all",
+            "estimator": est,
+            "se_type": se_type,
+            "n_batches": int(valid.sum()),
+            "mean_se": float(np.mean(se[valid])),
+            "empirical_coverage_95": float(np.mean(np.abs(pred[valid] - y[valid]) <= 1.96 * se[valid])),
+        })
+
+    # Matched subset & by-sample-budget comparison between plug-in and boot_trans
+    for est, col_boot in [("cov_pp", "se_boot_cov_pp"), ("cf_full_cov_pp", "se_boot_cf_full_cov_pp")]:
+        b_se = t[col_boot][grows]
+        m = np.isfinite(b_se)
+        if not m.any():
+            continue
+        p_se = preds_test[est][2][loc]
+        err = np.abs(preds_test[est][0][loc] - y)
+        cov_rows.append({
+            "scope": "matched_boot_subset",
+            "samples_bin": "all",
+            "estimator": est,
+            "se_type": "plugin",
+            "n_batches": int(m.sum()),
+            "mean_se": float(np.mean(p_se[m])),
+            "empirical_coverage_95": float(np.mean(err[m] <= 1.96 * p_se[m])),
+        })
+        for b_val in sorted({int(x) for x in t["samples"][grows][m]}):
+            mb = m & (t["samples"][grows] == b_val)
+            for se_lbl, s_vec in [("plugin", p_se), ("boot_trans", b_se)]:
+                cov_rows.append({
+                    "scope": "matched_boot_subset",
+                    "samples_bin": str(b_val),
+                    "estimator": est,
+                    "se_type": se_lbl,
+                    "n_batches": int(mb.sum()),
+                    "mean_se": float(np.mean(s_vec[mb])),
+                    "empirical_coverage_95": float(np.mean(err[mb] <= 1.96 * s_vec[mb])),
+                })
+
+    return contrasts, cov_rows
+
+
+def _combine_tables(paths: list[Path], tol: float = 1e-8) -> dict[str, Any]:
     """Combine multiple PR #3 trials.csv tables with globally unique trial and group IDs."""
     tables = [_load_suite_table(p) for p in paths]
     if len(tables) == 1:
@@ -1143,7 +1308,7 @@ def _combine_tables(paths: list[Path]) -> dict[str, Any]:
         if k == "n_rows":
             continue
         merged[k] = np.concatenate([tb[k] for tb in adjusted])
-    validate_pr3_table(merged)
+    validate_pr3_table(merged, tol=max(float(tol), 1e-8))
     return merged
 
 
@@ -1153,14 +1318,45 @@ def run_pr3_analysis(
     n_boot: int = 2000,
     seed: int = 0,
     tol: float = 1e-10,
+    allow_partial: bool = False,
 ) -> dict[str, Any]:
     """Run unified PR #3 statistical, covariance, shrinkage, decision, and scaling analysis."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    trial_tables = {k: p / "trials.csv" for k, p in suite_dirs.items() if (p / "trials.csv").is_file()}
+    requested_suites = list(suite_dirs.keys())
+    present_suites: list[str] = []
+    missing_requested_suites: list[str] = []
+    trial_tables: dict[str, Path] = {}
+    for k, p in suite_dirs.items():
+        art_name = _expected_suite_artifact(k)
+        art_path = p / art_name
+        if not art_path.is_file():
+            missing_requested_suites.append(k)
+            continue
+        present_suites.append(k)
+        if (p / "trials.csv").is_file():
+            trial_tables[k] = p / "trials.csv"
+
+    if missing_requested_suites and not allow_partial:
+        raise FileNotFoundError(
+            f"Missing required artifact(s) for requested PR #3 suite(s): {missing_requested_suites}. "
+            "Pass allow_partial=True / --allow-partial to analyze available subsets."
+        )
     if not trial_tables:
         raise ValueError("No trials.csv found in suite_dirs")
 
-    t_all = _combine_tables(list(trial_tables.values()))
+    missing_canonical_suites = [s for s in CANONICAL_PR3_SUITES if s not in present_suites]
+    suite_coverage = {
+        "canonical_suites": list(CANONICAL_PR3_SUITES),
+        "requested_suites": requested_suites,
+        "present_suites": present_suites,
+        "trial_suites_loaded": list(trial_tables.keys()),
+        "missing_requested_suites": missing_requested_suites,
+        "missing_canonical_suites": missing_canonical_suites,
+        "is_complete_phase05": (len(missing_requested_suites) == 0 and len(missing_canonical_suites) == 0),
+        "allow_partial": bool(allow_partial),
+    }
+
+    t_all = _combine_tables(list(trial_tables.values()), tol=max(float(tol), 1e-8))
     train_idx = np.flatnonzero(t_all["split"] == "train")
     val_idx = np.flatnonzero(t_all["split"] == "val")
     test_idx = np.flatnonzero(t_all["split"] == "test")
@@ -1204,6 +1400,9 @@ def run_pr3_analysis(
         tol,
     )
     trunc_rows, scaling_rows = _summarize_truncation_and_scaling(t_all, boot_w=boot_w, row_to_grp=row_to_grp)
+    paired_contrasts, interval_cov_rows = _compute_paired_and_interval_diagnostics(
+        t_all, test_idx, preds_by_split["test"], boot_w, row_to_grp, tol
+    )
 
     add_cov_summary: list[dict[str, Any]] = []
     add_cov_curves: list[dict[str, Any]] = []
@@ -1231,6 +1430,8 @@ def run_pr3_analysis(
     write_csv(output_dir / "pr3_heldout_models.csv", heldout_rows)
     write_csv(output_dir / "pr3_truncation.csv", trunc_rows)
     write_csv(output_dir / "pr3_team_scaling.csv", scaling_rows)
+    write_csv(output_dir / "pr3_paired_contrasts.csv", paired_contrasts)
+    write_csv(output_dir / "pr3_interval_coverage.csv", interval_cov_rows)
     if add_cov_summary:
         write_csv(output_dir / "pr3_additive_cov_summary.csv", add_cov_summary)
         write_csv(output_dir / "pr3_additive_cov_curves.csv", add_cov_curves)
@@ -1243,8 +1444,10 @@ def run_pr3_analysis(
         "n_total_rows": t_all["n_rows"],
         "n_groups": n_grp,
         "n_boot": n_boot,
+        "suite_coverage": suite_coverage,
         "shrinkage_meta": shrink_meta,
-        "validation": validate_pr3_table(t_all),
+        "paired_contrasts": paired_contrasts,
+        "validation": validate_pr3_table(t_all, tol=max(float(tol), 1e-8)),
     }
     (output_dir / "pr3_meta.json").write_text(json.dumps(meta_out, indent=2) + "\n")
 
@@ -1257,6 +1460,8 @@ def run_pr3_analysis(
         "heldout": heldout_rows,
         "truncation": trunc_rows,
         "scaling": scaling_rows,
+        "paired_contrasts": paired_contrasts,
+        "interval_coverage": interval_cov_rows,
         "add_cov_summary": add_cov_summary,
         "add_cov_curves": add_cov_curves,
         "benchmarks": bench_rows,
