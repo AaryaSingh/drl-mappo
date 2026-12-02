@@ -11,10 +11,33 @@ uv sync
 uv run pytest -q
 uv run python -m ia_mappo.sweep --output results/smoke --agents 2 4 --topologies chain --couplings 0 1 --kl 0.02 0.1 --trials 4 --samples 512 --repeats 3
 uv run python -m ia_mappo.sweep --output results/phase0
-uv run python -m ia_mappo.analysis --input results/phase0 --output results/phase0/analysis
+uv run python -m ia_mappo.phase05 --output results/phase05
+uv run python -m ia_mappo.analysis --input results/phase0 --phase05 results/phase05 --output results/phase0/analysis
 ```
 
-Outputs: config.json (including seed), trials.csv (one row per candidate and independent MC batch), summary.csv (grouped RMSE, bias, sign errors, false-accept rates and sampling uncertainty). The analysis command writes stratified bootstrap tables, paired comparisons, PDF/PNG figures, and `report.md` to `results/phase0/analysis/` without modifying the sweep outputs (see [Phase 0 analysis guide](docs/phase0_analysis.md)). Results are generated locally, not committed. Use the same seed/config for reproducibility. All rewards and advantages are unnormalized; the exact old expected reward is the baseline. A positive exact gain is an improvement; zero is treated as non-harmful, with a configurable numerical tolerance.
+Outputs: config.json (including seed), trials.csv (one row per candidate and independent MC batch), summary.csv (grouped RMSE, bias, sign errors, false-accept rates and sampling uncertainty). The Phase 0.5 sweep adds sample-size sweeps (`128..16384`), large teams (`N=32,64`), and an expanded gradient-overshoot replication with separate `train`/`eval` candidate splits. The analysis command writes fail-fast validation checks, stratified bootstrap tables, BH-FDR cell tests, candidate-grouped held-out CV metrics, shrinkage comparisons, PDF/PNG figures, and a data-driven `report.md` to `results/phase0/analysis/` without modifying the sweep outputs (see [Phase 0 & 0.5 analysis guide](docs/phase0_analysis.md)). Results are generated locally, not committed. Use the same seed/config for reproducibility. All rewards and advantages are unnormalized; the exact old expected reward is the baseline. A positive exact gain is an improvement; zero is treated as non-harmful, with a configurable numerical tolerance.
+
+## PR #3: Adaptive Shrinkage, Additive Covariance Control Variates, & Scaling
+
+Config-driven staged experimental suites (`configs/phase05/`), polynomial-time centered-spin reward normalization (`Var_old(A) = 1`), analytical additive covariance oracle, fold-size-aware cross-fitting, functional ANOVA remainder diagnostics, and train/val/test held-out evaluation (see [PR #3 protocol](docs/phase05_protocol.md)):
+
+```bash
+# Stage B: CPU pilot + benchmarks
+uv run python -m ia_mappo.phase05 --config configs/phase05/pilot.json
+
+# Stage C & D: Targeted analytical, sample-scaling, higher-order, & N<=64 suites
+uv run python -m ia_mappo.phase05 --config configs/phase05/additive_covariance.json
+uv run python -m ia_mappo.phase05 --config configs/phase05/sample_scaling.json
+uv run python -m ia_mappo.phase05 --config configs/phase05/higher_order.json
+uv run python -m ia_mappo.phase05 --config configs/phase05/team_scaling.json
+
+# Unified PR #3 analysis, 6 PDF+PNG figures, & 14-section dynamic report
+uv run python -m ia_mappo.analysis \
+  --input results/phase0 \
+  --pr3-suites pilot=results/pr3_pilot additive_covariance=results/pr3_additive_cov sample_scaling=results/pr3_sample_scaling higher_order=results/pr3_higher_order team_scaling=results/pr3_team_scaling \
+  --output results/pr3_analysis \
+  --bootstrap 2000 --seed 0
+```
 
 ## Research gates
 

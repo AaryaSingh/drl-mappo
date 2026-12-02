@@ -1,0 +1,38 @@
+{
+  "name": "sample_scaling",
+  "description": "Stage C sample-size scaling (128..16384 with nested prefixes) + train/val/test candidate splits and separately labeled gradient overshoot stress test.",
+  "seed": 3003,
+  "output": "results/pr3_sample_scaling",
+  "tol": 1e-10,
+  "ref_oracle_samples": 16384,
+  "bootstrap_trans_reps": 60,
+  "factorial": {
+    "enabled": true,
+    "agents": [2, 4, 8, 16],
+    "topologies": ["chain", "clusters", "dense"],
+    "coupling_triple_pairs": [[0.0, 0.0], [0.5, 0.0], [2.0, 0.0], [1.0, 1.0]],
+    "kl_targets": [0.02, 0.05, 0.2],
+    "directions": ["random", "gradient"],
+    "norm_modes": ["unit_var"],
+    "kl_regime": "fixed_team",
+    "reference_n": 8,
+    "samples": [128, 512, 1024, 4096, 16384],
+    "train_trials": 3,
+    "val_trials": 2,
+    "test_trials": 3,
+    "repeats": 2
+  },
+  "overshoot_stress": {
+    "enabled": true,
+    "agents": [2, 4, 8],
+    "topologies": ["chain", "dense"],
+    "coupling_triple_pairs": [[2.0, 0.0], [2.0, 1.0]],
+    "kl_targets": [0.2, 0.35],
+    "norm_modes": ["coeff", "unit_var"],
+    "samples": [1024],
+    "train_trials": 60,
+    "val_trials": 40,
+    "test_trials": 80,
+    "repeats": 1
+  }
+}
