@@ -1,0 +1,36 @@
+{
+  "agents": [
+    2,
+    4,
+    8,
+    16
+  ],
+  "topologies": [
+    "chain",
+    "dense"
+  ],
+  "couplings": [
+    0.0,
+    0.5,
+    2.0
+  ],
+  "triple": [
+    0.0,
+    1.0
+  ],
+  "kl": [
+    0.01,
+    0.05,
+    0.2
+  ],
+  "directions": [
+    "random",
+    "gradient"
+  ],
+  "trials": 12,
+  "samples": 1024,
+  "repeats": 3,
+  "seed": 0,
+  "tol": 1e-10,
+  "output": "results/phase0"
+}
