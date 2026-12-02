@@ -1,0 +1,135 @@
+{
+  "name": "pr4_mpe_targeted_sweep",
+  "description": "Targeted MPE sweep varying LR, PPO epochs, clipping eps, rollout horizon, network width, and team size N=3,6 with CRN eval_envs=64 and 5 seeds per condition (30 independent run groups).",
+  "seed": 404,
+  "output": "results/pr4_mpe_sweep",
+  "runs": [
+    {
+      "run_id": "mpe_spread_n3_nom",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 64,
+      "eval_steps": 50,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 262144,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    },
+    {
+      "run_id": "mpe_spread_n3_stress_ep8",
+      "env_kind": "jaxmarl",
+      "regime": "stress_aggressive",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 64,
+      "eval_steps": 50,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 262144,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.006,
+        "CLIP_EPS": 0.3
+      }
+    },
+    {
+      "run_id": "mpe_spread_n3_clip01",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 64,
+      "eval_steps": 50,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 262144,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.1
+      }
+    },
+    {
+      "run_id": "mpe_spread_w64_s64",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 64,
+      "eval_steps": 50,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 131072,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    },
+    {
+      "run_id": "mpe_spread_n6_nom",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 64,
+      "eval_steps": 50,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "ENV_KWARGS": {"num_agents": 6, "num_landmarks": 6},
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 131072,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    },
+    {
+      "run_id": "mpe_reference_nom",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 64,
+      "eval_steps": 50,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_reference_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 262144,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    }
+  ]
+}

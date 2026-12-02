@@ -1,0 +1,121 @@
+{
+  "name": "pr4_pilot_stage_ab",
+  "description": "Stage A exact cooperative matrix game parity + Stage B small CPU MPE passive MAPPO pilot before larger sweeps.",
+  "seed": 42,
+  "output": "results/pr4_pilot",
+  "runs": [
+    {
+      "run_id": "matrix_chain_n4",
+      "env_kind": "matrix_game",
+      "regime": "exact_matrix",
+      "agents": 4,
+      "topology": "chain",
+      "coupling": 1.0,
+      "triple": 0.0,
+      "horizon": 1,
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "eval_steps": 16,
+      "max_diag_updates": 6,
+      "mappo": {
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 16,
+        "TOTAL_TIMESTEPS": 4096,
+        "FC_DIM_SIZE": 32,
+        "GRU_HIDDEN_DIM": 32,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.02,
+        "ENT_COEF": 0.0
+      }
+    },
+    {
+      "run_id": "matrix_threeway_n4",
+      "env_kind": "matrix_game",
+      "regime": "exact_matrix",
+      "agents": 4,
+      "topology": "dense",
+      "coupling": 1.0,
+      "triple": 1.5,
+      "horizon": 1,
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "eval_steps": 16,
+      "max_diag_updates": 6,
+      "mappo": {
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 16,
+        "TOTAL_TIMESTEPS": 4096,
+        "FC_DIM_SIZE": 32,
+        "GRU_HIDDEN_DIM": 32,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.02,
+        "ENT_COEF": 0.0
+      }
+    },
+    {
+      "run_id": "mpe_spread_nominal",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2],
+      "eval_envs": 24,
+      "eval_steps": 50,
+      "max_diag_updates": 6,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 65536,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    },
+    {
+      "run_id": "mpe_spread_stress_lr_ep",
+      "env_kind": "jaxmarl",
+      "regime": "stress_aggressive",
+      "seeds": [0, 1, 2],
+      "eval_envs": 24,
+      "eval_steps": 50,
+      "max_diag_updates": 6,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 65536,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.008,
+        "CLIP_EPS": 0.2
+      }
+    },
+    {
+      "run_id": "mpe_reference_nominal",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2],
+      "eval_envs": 24,
+      "eval_steps": 50,
+      "max_diag_updates": 6,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_reference_v3",
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 65536,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    }
+  ]
+}

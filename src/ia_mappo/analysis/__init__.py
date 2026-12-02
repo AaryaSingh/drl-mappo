@@ -23,6 +23,13 @@ from .pr3_figures import generate_pr3_figures
 from .pr3_report import render_pr3_report
 from .pr3_stats import CANONICAL_PR3_SUITES, analyze_additive_cov_suite, run_pr3_analysis, validate_pr3_table
 from .report import render_report
+
+def __getattr__(name: str) -> Any:
+    if name in ("analyze_passive_mappo", "render_mappo_report"):
+        from . import mappo_analysis
+
+        return getattr(mappo_analysis, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 from .shrinkage import (
     SHRINKAGE_ESTIMATORS,
     evaluate_shrinkage_split,
@@ -58,6 +65,7 @@ __all__ = [
     "SHRINKAGE_ESTIMATORS",
     "CandidateTable",
     "TrialTable",
+    "analyze_passive_mappo",
     "analyze_stratum",
     "benjamini_hochberg",
     "build_candidate_table",
@@ -81,6 +89,7 @@ __all__ = [
     "predict_eb_shrinkage",
     "predict_learned_gate",
     "regularized_betainc",
+    "render_mappo_report",
     "render_pr3_report",
     "render_report",
     "run_analysis",

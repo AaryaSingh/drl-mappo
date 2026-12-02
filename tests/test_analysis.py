@@ -9,6 +9,7 @@ import pytest
 from ia_mappo.analysis import (
     CANONICAL_PR3_SUITES,
     TrialTable,
+    analyze_passive_mappo,
     analyze_stratum,
     benjamini_hochberg,
     build_candidate_table,
@@ -660,3 +661,59 @@ def test_pr3_report_gate_stops_when_cov_pp_fails(tmp_path: Path):
     assert "STOP_ESTIMATION_GATE_FAILED" in neg_md
     assert "Do NOT proceed to downstream MAPPO instrumentation" in neg_md
     assert "ALL_GATES_PASSED" not in neg_md
+
+
+def test_analyze_passive_mappo_run_grouped_cv(tmp_path: Path):
+    rng = np.random.default_rng(7)
+    rows = []
+    for grp_idx in range(6):
+        gid = f"mpe_demo__seed{grp_idx}"
+        for step in range(8):
+            g1 = float(rng.normal(0.1, 0.2))
+            i2 = float(rng.normal(0.0, 0.15))
+            kl = float(rng.uniform(0.01, 0.2))
+            y = g1 + 0.8 * i2 - 0.1 * kl + float(rng.normal(0.0, 0.02))
+            rows.append({
+                "run_id": "mpe_demo",
+                "group_id": gid,
+                "regime": "nominal",
+                "env_name": "MPE_simple_spread_v3",
+                "old_logp_replay_max_diff": 1e-7,
+                "diag_runtime_ms": 5.0,
+                "team_kl_mean": kl,
+                "eval_diff_step_return": y,
+                "eval_diff_step_se": 0.01,
+                "raw_env_g1": g1,
+                "raw_env_pair": i2,
+                "raw_env_g2": g1 + i2,
+                "raw_env_g_pp": g1 + 0.7 * i2,
+                "raw_env_g_cov_pp": g1 + 0.8 * i2,
+                "raw_env_g_cf_full_cov": g1 + 0.75 * i2,
+                "raw_env_sigma2_sq": 0.01,
+                "raw_env_sigma12": -0.002,
+                "raw_env_g1_se": 0.02,
+                "raw_env_g2_se": 0.025,
+                "raw_env_se_cov_pp": 0.022,
+                "raw_trans_g1_se": 0.01,
+                "raw_trans_g2_se": 0.012,
+                "raw_trans_se_cov_pp": 0.011,
+                "norm_env_g1": g1 * 2.0,
+                "norm_env_pair": i2 * 2.0,
+                "norm_env_g2": (g1 + i2) * 2.0,
+                "norm_env_g_pp": (g1 + 0.7 * i2) * 2.0,
+                "norm_env_g_cov_pp": (g1 + 0.8 * i2) * 2.0,
+                "norm_env_g_cf_full_cov": (g1 + 0.75 * i2) * 2.0,
+                "norm_env_sigma2_sq": 0.04,
+                "norm_env_sigma12": -0.008,
+                "norm_trans_g1_se": 0.02,
+                "norm_trans_g2_se": 0.024,
+                "oracle_matrix_gain": "",
+            })
+    in_dir = tmp_path / "mappo_in"
+    in_dir.mkdir()
+    write_csv(in_dir / "checkpoints.csv", rows)
+    out = analyze_passive_mappo(in_dir, tmp_path / "mappo_out", n_boot=40, seed=0)
+    assert out["meta"]["n_groups"] == 6
+    pred_map = {(r["slice"], r["adv_scale"], r["model"]): r for r in out["predictive"]}
+    assert pred_map[("all_marl", "raw", "m2_kl_g1_i2")]["d_rmse_vs_m1_ci_hi"] < 0.0
+    assert (tmp_path / "mappo_out" / "mappo_report.md").is_file()
