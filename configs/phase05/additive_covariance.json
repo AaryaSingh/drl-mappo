@@ -1,0 +1,25 @@
+{
+  "name": "additive_covariance",
+  "description": "Controlled additive Bernoulli game experiment across uniform, reward-aligned, reward-opposed, and mixed old policies.",
+  "seed": 2002,
+  "output": "results/pr3_additive_cov",
+  "tol": 1e-10,
+  "ref_oracle_samples": 16384,
+  "bootstrap_trans_reps": 100,
+  "additive_covariance": {
+    "enabled": true,
+    "agents": [4, 8, 16],
+    "kl_targets": [0.02, 0.05, 0.2],
+    "samples": [128, 512, 1024, 4096],
+    "regimes": ["uniform", "reward_aligned", "reward_opposed", "mixed"],
+    "candidates_per_cell": 12,
+    "repeats": 2,
+    "norm_modes": ["coeff", "unit_var"]
+  },
+  "factorial": {
+    "enabled": false
+  },
+  "benchmarks": {
+    "enabled": false
+  }
+}

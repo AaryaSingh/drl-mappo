@@ -1,0 +1,31 @@
+{
+  "name": "team_scaling",
+  "description": "Stage D team-size (N=2..64) and KL scaling regimes (alpha=0, 0.5, 1.0) comparing coeff vs unit_var reward normalization.",
+  "seed": 5005,
+  "output": "results/pr3_team_scaling",
+  "tol": 1e-10,
+  "ref_oracle_samples": 8192,
+  "bootstrap_trans_reps": 0,
+  "team_scaling": {
+    "enabled": true,
+    "agents": [2, 4, 8, 16, 32, 64],
+    "topologies": ["chain", "clusters", "dense"],
+    "coupling_triple_pairs": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+    "kl_alphas": [0.0, 0.5, 1.0],
+    "reference_n": 8,
+    "reference_kl": 0.05,
+    "directions": ["random", "gradient"],
+    "norm_modes": ["coeff", "unit_var"],
+    "samples": [1024, 4096],
+    "train_trials": 2,
+    "val_trials": 1,
+    "test_trials": 3,
+    "repeats": 1
+  },
+  "benchmarks": {
+    "enabled": true,
+    "agents": [2, 4, 8, 16, 32, 64],
+    "samples": [128, 512, 1024, 4096, 16384],
+    "repeats": 5
+  }
+}
