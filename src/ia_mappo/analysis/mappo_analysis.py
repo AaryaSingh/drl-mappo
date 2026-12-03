@@ -125,6 +125,14 @@ def analyze_passive_mappo(
     replay_diffs = _col_f(rows, "old_logp_replay_max_diff")
     if float(np.nanmax(replay_diffs)) > 1e-4:
         raise ValueError(f"Unshuffled old log_prob replay mismatch: max={np.nanmax(replay_diffs):.3e}")
+    has_heldout = "ho_gae_ep_g1" in rows[0] and "ho_mc_ep_g1" in rows[0]
+    has_ep_cluster = "raw_ep_g1" in rows[0]
+    ho_replay_max = float("nan")
+    if has_heldout and "ho_old_logp_replay_max_diff" in rows[0]:
+        ho_replay_diffs = _col_f(rows, "ho_old_logp_replay_max_diff")
+        ho_replay_max = float(np.nanmax(ho_replay_diffs))
+        if ho_replay_max > 1e-4:
+            raise ValueError(f"Held-out old log_prob replay mismatch: max={ho_replay_max:.3e}")
 
     y_all = _col_f(rows, target_col)
     y_se_all = _col_f(rows, target_se_col, 0.0)
@@ -158,17 +166,36 @@ def analyze_passive_mappo(
     predictive_rows: list[dict[str, Any]] = []
     raw_score_rows: list[dict[str, Any]] = []
     uncertainty_rows: list[dict[str, Any]] = []
+    decomposition_rows: list[dict[str, Any]] = []
 
-    kl_col = _col_f(rows, "team_kl_mean")
-    for scale_prefix in ("raw_", "norm_"):
-        g1_col = _col_f(rows, f"{scale_prefix}env_g1")
-        i2_col = _col_f(rows, f"{scale_prefix}env_pair")
-        g2_col = _col_f(rows, f"{scale_prefix}env_g2")
-        cov_pp_col = _col_f(rows, f"{scale_prefix}env_g_cov_pp")
-        pp_col = _col_f(rows, f"{scale_prefix}env_g_pp")
-        cf_col = _col_f(rows, f"{scale_prefix}env_g_cf_full_cov")
-        s2_env_col = _col_f(rows, f"{scale_prefix}env_sigma2_sq")
-        s12_env_col = _col_f(rows, f"{scale_prefix}env_sigma12")
+    kl_col_train = _col_f(rows, "team_kl_mean")
+    kl_col_ho = _col_f(rows, "ho_team_kl_mean") if (has_heldout and "ho_team_kl_mean" in rows[0]) else kl_col_train
+    primary_cluster = "ep_" if has_ep_cluster else "env_"
+
+    scale_specs: list[tuple[str, str, np.ndarray]] = [
+        ("raw", f"raw_{primary_cluster}", kl_col_train),
+        ("norm", f"norm_{primary_cluster}", kl_col_train),
+    ]
+    if has_heldout:
+        scale_specs.extend([
+            ("ho_gae", "ho_gae_ep_", kl_col_ho),
+            ("ho_mc", "ho_mc_ep_", kl_col_ho),
+        ])
+
+    for scale_name, col_prefix, kl_col in scale_specs:
+        g1_col = _col_f(rows, f"{col_prefix}g1")
+        i2_col = _col_f(rows, f"{col_prefix}pair")
+        g2_col = _col_f(rows, f"{col_prefix}g2")
+        cov_pp_col = _col_f(rows, f"{col_prefix}g_cov_pp")
+        asym_col = (
+            _col_f(rows, f"{col_prefix}g_asym_cov_pp")
+            if f"{col_prefix}g_asym_cov_pp" in rows[0]
+            else np.where(i2_col < 0.0, g2_col, cov_pp_col)
+        )
+        pp_col = _col_f(rows, f"{col_prefix}g_pp")
+        cf_col = _col_f(rows, f"{col_prefix}g_cf_full_cov")
+        s2_col = _col_f(rows, f"{col_prefix}sigma2_sq")
+        s12_col = _col_f(rows, f"{col_prefix}sigma12")
 
         for sl_name, mask in slices:
             idx = np.flatnonzero(mask)
@@ -187,6 +214,7 @@ def analyze_passive_mappo(
                 ("g2", g2_col[idx]),
                 ("pp", pp_col[idx]),
                 ("cov_pp", cov_pp_col[idx]),
+                ("asym_cov_pp", asym_col[idx]),
                 ("cf_full_cov", cf_col[idx]),
             ]:
                 fin = np.isfinite(s_vec)
@@ -198,7 +226,7 @@ def analyze_passive_mappo(
                 frr_conf = float(np.mean(~acc[conf_ben[fin]])) if conf_ben[fin].any() else None
                 raw_score_rows.append({
                     "slice": sl_name,
-                    "adv_scale": scale_prefix.rstrip("_"),
+                    "adv_scale": scale_name,
                     "score": score_name,
                     "n_groups": n_g_sub,
                     "n_checkpoints": int(fin.sum()),
@@ -227,7 +255,7 @@ def analyze_passive_mappo(
                 "m0_kl": np.column_stack([ones, kl_col[idx]]),
                 "m1_kl_g1": np.column_stack([ones, kl_col[idx], g1_col[idx]]),
                 "m2_kl_g1_i2": np.column_stack([ones, kl_col[idx], g1_col[idx], i2_col[idx]]),
-                "m3_kl_cov_pp": np.column_stack([ones, kl_col[idx], cov_pp_col[idx], s2_env_col[idx], s12_env_col[idx]]),
+                "m3_kl_cov_pp": np.column_stack([ones, kl_col[idx], cov_pp_col[idx], s2_col[idx], s12_col[idx]]),
             }
             yh = (y < -1e-6).astype(np.float64)
             cv_preds = _cv_oos_predictions(X_dict, y, yh, row_folds, n_folds)
@@ -249,7 +277,7 @@ def analyze_passive_mappo(
                 acc_m = preg > 0.0
                 predictive_rows.append({
                     "slice": sl_name,
-                    "adv_scale": scale_prefix.rstrip("_"),
+                    "adv_scale": scale_name,
                     "model": mname,
                     "n_groups": n_g_sub,
                     "n_checkpoints": int(idx.size),
@@ -273,22 +301,42 @@ def analyze_passive_mappo(
                     "frr_conf_beneficial": float(np.mean(~acc_m[conf_ben])) if conf_ben.any() else None,
                 })
 
-            # Transition-level vs env-grouped SE comparison
-            if scale_prefix == "raw_":
-                for est_lbl, pred_c, se_tr_c, se_ev_c in [
-                    ("g1", "raw_env_g1", "raw_trans_g1_se", "raw_env_g1_se"),
-                    ("g2", "raw_env_g2", "raw_trans_g2_se", "raw_env_g2_se"),
-                    ("cov_pp", "raw_env_g_cov_pp", "raw_trans_se_cov_pp", "raw_env_se_cov_pp"),
-                ]:
+            # Transition-level vs env-grouped vs episode-grouped SE comparison
+            if scale_name in ("raw", "ho_gae", "ho_mc"):
+                base_p = f"{scale_name}_"
+                est_specs = [
+                    ("g1", f"{base_p}{primary_cluster}g1", f"{base_p}trans_g1_se", f"{base_p}env_g1_se", f"{base_p}ep_g1_se"),
+                    ("g2", f"{base_p}{primary_cluster}g2", f"{base_p}trans_g2_se", f"{base_p}env_g2_se", f"{base_p}ep_g2_se"),
+                    (
+                        "cov_pp",
+                        f"{base_p}{primary_cluster}g_cov_pp",
+                        f"{base_p}trans_se_cov_pp",
+                        f"{base_p}env_se_cov_pp",
+                        f"{base_p}ep_se_cov_pp",
+                    ),
+                ]
+                if f"{base_p}{primary_cluster}g_asym_cov_pp" in rows[0]:
+                    est_specs.append((
+                        "asym_cov_pp",
+                        f"{base_p}{primary_cluster}g_asym_cov_pp",
+                        f"{base_p}trans_se_asym_cov_pp",
+                        f"{base_p}env_se_asym_cov_pp",
+                        f"{base_p}ep_se_asym_cov_pp",
+                    ))
+                for est_lbl, pred_c, se_tr_c, se_ev_c, se_ep_c in est_specs:
                     p_vec = _col_f(rows, pred_c)[idx]
-                    se_tr = _col_f(rows, se_tr_c)[idx]
-                    se_ev = _col_f(rows, se_ev_c)[idx]
-                    # Directional calibration against paired diff (exact equality only on 1-step horizon)
-                    for grp_mode, se_vec in [("transition_naive", se_tr), ("env_grouped", se_ev)]:
+                    se_modes = [
+                        ("transition_naive", _col_f(rows, se_tr_c)[idx]),
+                        ("env_grouped", _col_f(rows, se_ev_c)[idx]),
+                    ]
+                    if se_ep_c in rows[0]:
+                        se_modes.append(("ep_grouped", _col_f(rows, se_ep_c)[idx]))
+                    for grp_mode, se_vec in se_modes:
                         for c_pen in (0.0, 0.5, 1.0, 1.96):
                             acc_u = (p_vec - c_pen * se_vec) > 0.0
                             uncertainty_rows.append({
                                 "slice": sl_name,
+                                "adv_scale": scale_name,
                                 "estimator": est_lbl,
                                 "se_grouping": grp_mode,
                                 "c_penalty": c_pen,
@@ -298,6 +346,41 @@ def analyze_passive_mappo(
                                 "frr_conf_beneficial": float(np.mean(~acc_u[conf_ben])) if conf_ben.any() else None,
                                 "interval_contains_eval_diff_frac": float(np.mean(np.abs(p_vec - y) <= 1.96 * se_vec)),
                             })
+
+    # Error decomposition across in-sample overfitting, critic/GAE bias, and state-visitation shift
+    if has_heldout:
+        overfit_g1 = _col_f(rows, "decomp_overfit_g1")
+        overfit_g2 = _col_f(rows, "decomp_overfit_g2")
+        critic_g1 = _col_f(rows, "decomp_critic_bias_g1")
+        critic_g2 = _col_f(rows, "decomp_critic_bias_g2")
+        shift_g2 = _col_f(rows, "decomp_state_shift_vs_mc_g2")
+        shift_jis = _col_f(rows, "decomp_state_shift_vs_mc_jis")
+        ho_comp = _col_f(rows, "ho_completed_step_frac")
+        n_seg_tr = _col_f(rows, "n_episode_segments")
+        n_seg_ho = _col_f(rows, "ho_n_episode_segments")
+        chi2_tr = _col_f(rows, "chi2_sum_mean")
+        for sl_name, mask in slices:
+            idx = np.flatnonzero(mask)
+            sj = shift_jis[idx]
+            sj_fin = sj[np.isfinite(sj)]
+            c2 = chi2_tr[idx]
+            c2_fin = c2[np.isfinite(c2)]
+            decomposition_rows.append({
+                "slice": sl_name,
+                "n_checkpoints": int(idx.size),
+                "mean_overfit_g1": float(np.mean(overfit_g1[idx])),
+                "rms_overfit_g1": float(np.sqrt(np.mean(overfit_g1[idx] ** 2))),
+                "mean_overfit_g2": float(np.mean(overfit_g2[idx])),
+                "rms_overfit_g2": float(np.sqrt(np.mean(overfit_g2[idx] ** 2))),
+                "rms_critic_bias_g1": float(np.sqrt(np.mean(critic_g1[idx] ** 2))),
+                "rms_critic_bias_g2": float(np.sqrt(np.mean(critic_g2[idx] ** 2))),
+                "rms_state_shift_vs_mc_g2": float(np.sqrt(np.mean(shift_g2[idx] ** 2))),
+                "rms_state_shift_vs_mc_jis": float(np.sqrt(np.mean(sj_fin ** 2))) if sj_fin.size > 0 else None,
+                "mean_ho_completed_step_frac": float(np.mean(ho_comp[idx])),
+                "mean_n_ep_segments_train": float(np.mean(n_seg_tr[idx])),
+                "mean_n_ep_segments_ho": float(np.mean(n_seg_ho[idx])),
+                "mean_chi2_sum": float(np.mean(c2_fin)) if c2_fin.size > 0 else None,
+            })
 
     # Exact matrix game oracle verification check
     matrix_checks: dict[str, Any] = {}
@@ -314,10 +397,16 @@ def analyze_passive_mappo(
                 "corr_oracle_vs_crn_eval_diff": _pearson(ora_g[fin_m], eval_d[fin_m]),
                 "mae_passive_g2_vs_oracle": float(np.mean(np.abs(trans_g2[fin_m] - ora_g[fin_m]))),
             }
+            if has_heldout:
+                ho_mc_g2 = _col_f(rows, "ho_mc_ep_g2")[m_mask]
+                matrix_checks["corr_oracle_vs_ho_mc_g2"] = _pearson(ora_g[fin_m], ho_mc_g2[fin_m])
+                matrix_checks["mae_ho_mc_g2_vs_oracle"] = float(np.mean(np.abs(ho_mc_g2[fin_m] - ora_g[fin_m])))
 
     write_csv(output_dir / "mappo_predictive.csv", predictive_rows)
     write_csv(output_dir / "mappo_raw_scores.csv", raw_score_rows)
     write_csv(output_dir / "mappo_uncertainty.csv", uncertainty_rows)
+    if decomposition_rows:
+        write_csv(output_dir / "mappo_decomposition.csv", decomposition_rows)
 
     meta = {
         "input_dir": str(input_dir),
@@ -325,18 +414,22 @@ def analyze_passive_mappo(
         "n_checkpoints": len(rows),
         "n_groups": n_grp,
         "n_boot": n_boot,
+        "has_heldout_decomposition": has_heldout,
+        "primary_cluster_mode": primary_cluster.rstrip("_"),
         "max_old_logp_replay_diff": float(np.nanmax(replay_diffs)),
+        "max_ho_old_logp_replay_diff": ho_replay_max if np.isfinite(ho_replay_max) else None,
         "mean_diag_runtime_ms": float(np.nanmean(_col_f(rows, "diag_runtime_ms"))),
         "matrix_checks": matrix_checks,
     }
     (output_dir / "mappo_meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-    report = render_mappo_report(meta, predictive_rows, raw_score_rows, uncertainty_rows)
+    report = render_mappo_report(meta, predictive_rows, raw_score_rows, uncertainty_rows, decomposition_rows)
     (output_dir / "mappo_report.md").write_text(report)
     return {
         "meta": meta,
         "predictive": predictive_rows,
         "raw_scores": raw_score_rows,
         "uncertainty": uncertainty_rows,
+        "decomposition": decomposition_rows,
         "report_path": str(output_dir / "mappo_report.md"),
     }
 
@@ -346,6 +439,7 @@ def render_mappo_report(
     predictive_rows: list[dict[str, Any]],
     raw_score_rows: list[dict[str, Any]],
     uncertainty_rows: list[dict[str, Any]],
+    decomposition_rows: list[dict[str, Any]] | None = None,
 ) -> str:
     """Render non-prescriptive H6 passive MAPPO report."""
     lines = [
@@ -353,13 +447,24 @@ def render_mappo_report(
         "",
         "> **Passive Instrumentation Scope**: Standard JaxMARL MAPPO optimization (clipping, GAE, critic, entropy, Adam, shuffling) was preserved identically without adaptive update rejection.",
         "",
-        f"- Checkpoints evaluated: **{meta['n_checkpoints']}** across **{meta['n_groups']} independent `(run_id, seed)` groups** (`boot={meta['n_boot']}`).",
-        f"- Max unshuffled old `log_prob` replay error: `{meta['max_old_logp_replay_diff']:.3e}` | mean diagnostic latency: **{meta['mean_diag_runtime_ms']:.2f} ms** per checkpoint.",
+        f"- Checkpoints evaluated: **{meta['n_checkpoints']}** across **{meta['n_groups']} independent `(run_id, seed)` groups** (`boot={meta['n_boot']}`, primary clustering=`{meta.get('primary_cluster_mode', 'env')}`).",
+        f"- Max unshuffled old `log_prob` replay error: train `{meta['max_old_logp_replay_diff']:.3e}`"
+        + (
+            f" | held-out `{meta['max_ho_old_logp_replay_diff']:.3e}`"
+            if meta.get("max_ho_old_logp_replay_diff") is not None
+            else ""
+        )
+        + f" | mean diagnostic latency: **{meta['mean_diag_runtime_ms']:.2f} ms** per checkpoint.",
     ]
     mc = meta.get("matrix_checks") or {}
     if mc:
+        ho_part = (
+            f", `corr(oracle, held-out MC G2) = {mc['corr_oracle_vs_ho_mc_g2']}`, `MAE(ho MC G2 vs oracle) = {mc['mae_ho_mc_g2_vs_oracle']:.5f}`"
+            if "corr_oracle_vs_ho_mc_g2" in mc
+            else ""
+        )
         lines.append(
-            f"- **Exact matrix integration check (`{mc['n_matrix_checkpoints']}` checkpoints)**: `corr(oracle, passive G2) = {mc['corr_oracle_vs_passive_g2']}`, `corr(oracle, CRN eval diff) = {mc['corr_oracle_vs_crn_eval_diff']}`, `MAE(G2 vs oracle) = {mc['mae_passive_g2_vs_oracle']:.5f}`."
+            f"- **Exact matrix integration check (`{mc['n_matrix_checkpoints']}` checkpoints)**: `corr(oracle, passive G2) = {mc['corr_oracle_vs_passive_g2']}`, `corr(oracle, CRN eval diff) = {mc['corr_oracle_vs_crn_eval_diff']}`, `MAE(G2 vs oracle) = {mc['mae_passive_g2_vs_oracle']:.5f}`{ho_part}."
         )
 
     lines.extend([
@@ -387,47 +492,65 @@ def render_mappo_report(
 
     lines.extend([
         "",
-        "## 2. Raw Diagnostic Score Correlations (`raw` scale)",
+        "## 2. Raw & Held-Out Diagnostic Score Correlations",
         "",
-        "| Slice | Score | Ckpts | Conf. Harmful | Pearson r | Spearman ρ | FAR(conf) | FAR(all<0) |",
-        "|---|---|---:|---:|---:|---:|---:|---:|",
+        "| Slice | Adv Scale | Score | Ckpts | Conf. Harmful | Pearson r | Spearman ρ | FAR(conf) | FAR(all<0) |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|",
     ])
     for r in raw_score_rows:
-        if r["adv_scale"] != "raw":
+        if r["adv_scale"] not in ("raw", "ho_gae", "ho_mc"):
             continue
         prs = f"{r['pearson_r']:.3f}" if r["pearson_r"] is not None else "—"
         srs = f"{r['spearman_rho']:.3f}" if r["spearman_rho"] is not None else "—"
         f_c = f"{100.0 * r['far_conf_harmful']:.1f}%" if r["far_conf_harmful"] is not None else "—"
         f_a = f"{100.0 * r['far_all_neg']:.1f}%" if r["far_all_neg"] is not None else "—"
         lines.append(
-            f"| `{r['slice']}` | `{r['score']}` | {r['n_checkpoints']} | {r['n_conf_harmful']} | {prs} | {srs} | {f_c} | {f_a} |"
+            f"| `{r['slice']}` | `{r['adv_scale']}` | `{r['score']}` | {r['n_checkpoints']} | {r['n_conf_harmful']} | {prs} | {srs} | {f_c} | {f_a} |"
         )
 
     lines.extend([
         "",
-        "## 3. Transition Naive SE vs. Env/Trajectory-Grouped SE (Uncertainty-Penalized Scores)",
+        "## 3. Transition Naive vs. Env-Grouped vs. Episode-Grouped SE (Uncertainty-Penalized Scores)",
         "",
-        "| Slice | Estimator | Grouping | c | Mean SE | Coverage (%) | FAR(conf) |",
-        "|---|---|---|---:|---:|---:|---:|",
+        "| Slice | Scale | Estimator | Grouping | c | Mean SE | Coverage (%) | FAR(conf) |",
+        "|---|---|---|---|---:|---:|---:|---:|",
     ])
     for r in uncertainty_rows:
-        if r["c_penalty"] in (0.0, 1.96):
+        if r["c_penalty"] in (0.0, 1.96) and r.get("adv_scale", "raw") in ("raw", "ho_gae"):
             fc = f"{100.0 * r['far_conf_harmful']:.1f}%" if r["far_conf_harmful"] is not None else "—"
             lines.append(
-                f"| `{r['slice']}` | `{r['estimator']}` | `{r['se_grouping']}` | {r['c_penalty']:.2f} | {r['mean_se']:.5f} | {100.0 * r['coverage']:.1f}% | {fc} |"
+                f"| `{r['slice']}` | `{r.get('adv_scale', 'raw')}` | `{r['estimator']}` | `{r['se_grouping']}` | {r['c_penalty']:.2f} | {r['mean_se']:.5f} | {100.0 * r['coverage']:.1f}% | {fc} |"
             )
 
-    # Programmatic H6 gate summary on primary MARL slice (prefer all_marl raw)
-    marl_m2 = next((r for r in predictive_rows if r["slice"] == "all_marl" and r["adv_scale"] == "raw" and r["model"] == "m2_kl_g1_i2"), None)
-    marl_m3 = next((r for r in predictive_rows if r["slice"] == "all_marl" and r["adv_scale"] == "raw" and r["model"] == "m3_kl_cov_pp"), None)
+    if decomposition_rows:
+        lines.extend([
+            "",
+            "## 4. Surrogate Error Decomposition (In-Sample Overfitting vs. Critic/GAE Bias vs. State Shift)",
+            "",
+            "| Slice | Ckpts | Mean Overfit G1 | RMS Overfit G2 | RMS Critic Bias G2 | RMS State Shift (vs MC G2) | RMS State Shift (vs MC JIS) | HO Completed Frac | Train/HO Ep Segs | Mean chi²(q||p) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for r in decomposition_rows:
+            sj = f"{r['rms_state_shift_vs_mc_jis']:.5f}" if r["rms_state_shift_vs_mc_jis"] is not None else "—"
+            c2 = f"{r['mean_chi2_sum']:.4f}" if r["mean_chi2_sum"] is not None else "—"
+            lines.append(
+                f"| `{r['slice']}` | {r['n_checkpoints']} | {r['mean_overfit_g1']:+.5f} | {r['rms_overfit_g2']:.5f} | "
+                f"{r['rms_critic_bias_g2']:.5f} | {r['rms_state_shift_vs_mc_g2']:.5f} | {sj} | "
+                f"{100.0 * r['mean_ho_completed_step_frac']:.1f}% | {r['mean_n_ep_segments_train']:.1f}/{r['mean_n_ep_segments_ho']:.1f} | {c2} |"
+            )
+
+    # Programmatic H6 gate summary on primary MARL slice (check both in-sample raw and held-out GAE/MC)
+    primary_scale = "ho_gae" if meta.get("has_heldout_decomposition") else "raw"
+    marl_m2 = next((r for r in predictive_rows if r["slice"] == "all_marl" and r["adv_scale"] == primary_scale and r["model"] == "m2_kl_g1_i2"), None)
+    marl_m3 = next((r for r in predictive_rows if r["slice"] == "all_marl" and r["adv_scale"] == primary_scale and r["model"] == "m3_kl_cov_pp"), None)
     m2_beats = bool(marl_m2 and marl_m2["d_rmse_vs_m1_ci_hi"] is not None and marl_m2["d_rmse_vs_m1_ci_hi"] < 0.0)
     m3_beats = bool(marl_m3 and marl_m3["d_rmse_vs_m1_ci_hi"] is not None and marl_m3["d_rmse_vs_m1_ci_hi"] < 0.0)
     lines.extend([
         "",
-        "## 4. H6 Real-MAPPO Predictive Gate (Non-Prescriptive)",
+        "## 5. H6 Real-MAPPO Predictive Gate (Non-Prescriptive)",
         "",
-        f"- **M2 (`KL+G1+I2`) beats M1 (`KL+G1`) on `all_marl` (`raw`)**: **{'PASS' if m2_beats else 'FAIL/INCONCLUSIVE'}**.",
-        f"- **M3 (`KL+cov_pp`) beats M1 (`KL+G1`) on `all_marl` (`raw`)**: **{'PASS' if m3_beats else 'FAIL/INCONCLUSIVE'}**.",
+        f"- **M2 (`KL+G1+I2`) beats M1 (`KL+G1`) on `all_marl` (`{primary_scale}`)**: **{'PASS' if m2_beats else 'FAIL/INCONCLUSIVE'}**.",
+        f"- **M3 (`KL+cov_pp`) beats M1 (`KL+G1`) on `all_marl` (`{primary_scale}`)**: **{'PASS' if m3_beats else 'FAIL/INCONCLUSIVE'}**.",
         f"- **Automated verdict**: **{'INCREMENTAL_SIGNAL_DETECTED_REVIEW_REQUIRED' if (m2_beats or m3_beats) else 'NO_INCREMENTAL_SIGNAL_OVER_M1_DO_NOT_BUILD_OPTIMIZER'}** — Note that small pilot group counts or noisy CRN evaluation returns require reviewing effect sizes before moving to broader sweeps or optimization changes.",
         "",
     ])

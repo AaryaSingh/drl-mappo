@@ -200,7 +200,15 @@ def unbatchify(x: jax.Array, agent_list: Sequence[str], num_envs: int, num_agent
 def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tuple[Any, dict[str, Any], bool]:
     """Instantiate JaxMARL env + WorldState + Log wrapper identically to upstream MAPPO."""
     cfg = copy.deepcopy(config)
-    env = jaxmarl.make(cfg["ENV_NAME"], **cfg.get("ENV_KWARGS", {})) if raw_env is None else raw_env
+    if raw_env is None:
+        env_kwargs = copy.deepcopy(cfg.get("ENV_KWARGS", {}))
+        if "SMAX" in str(cfg["ENV_NAME"]) and "map_name" in env_kwargs and "scenario" not in env_kwargs:
+            from jaxmarl.environments.smax import map_name_to_scenario
+
+            env_kwargs["scenario"] = map_name_to_scenario(str(env_kwargs.pop("map_name")))
+        env = jaxmarl.make(cfg["ENV_NAME"], **env_kwargs)
+    else:
+        env = raw_env
     cfg["NUM_ACTORS"] = env.num_agents * cfg["NUM_ENVS"]
     cfg["NUM_UPDATES"] = int(cfg["TOTAL_TIMESTEPS"] // cfg["NUM_STEPS"] // cfg["NUM_ENVS"])
     if cfg["NUM_UPDATES"] < 1:

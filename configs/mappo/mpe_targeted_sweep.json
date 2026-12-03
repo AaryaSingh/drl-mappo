@@ -10,7 +10,7 @@
       "regime": "nominal",
       "seeds": [0, 1, 2, 3, 4],
       "eval_envs": 64,
-      "eval_steps": 50,
+      "eval_steps": 52,
       "max_diag_updates": 10,
       "mappo": {
         "ENV_NAME": "MPE_simple_spread_v3",
@@ -31,7 +31,7 @@
       "regime": "stress_aggressive",
       "seeds": [0, 1, 2, 3, 4],
       "eval_envs": 64,
-      "eval_steps": 50,
+      "eval_steps": 52,
       "max_diag_updates": 10,
       "mappo": {
         "ENV_NAME": "MPE_simple_spread_v3",
@@ -52,7 +52,7 @@
       "regime": "nominal",
       "seeds": [0, 1, 2, 3, 4],
       "eval_envs": 64,
-      "eval_steps": 50,
+      "eval_steps": 52,
       "max_diag_updates": 10,
       "mappo": {
         "ENV_NAME": "MPE_simple_spread_v3",
@@ -73,7 +73,7 @@
       "regime": "nominal",
       "seeds": [0, 1, 2, 3, 4],
       "eval_envs": 64,
-      "eval_steps": 50,
+      "eval_steps": 52,
       "max_diag_updates": 10,
       "mappo": {
         "ENV_NAME": "MPE_simple_spread_v3",
@@ -94,7 +94,7 @@
       "regime": "nominal",
       "seeds": [0, 1, 2, 3, 4],
       "eval_envs": 64,
-      "eval_steps": 50,
+      "eval_steps": 52,
       "max_diag_updates": 10,
       "mappo": {
         "ENV_NAME": "MPE_simple_spread_v3",
@@ -116,7 +116,7 @@
       "regime": "nominal",
       "seeds": [0, 1, 2, 3, 4],
       "eval_envs": 64,
-      "eval_steps": 50,
+      "eval_steps": 52,
       "max_diag_updates": 10,
       "mappo": {
         "ENV_NAME": "MPE_simple_reference_v3",

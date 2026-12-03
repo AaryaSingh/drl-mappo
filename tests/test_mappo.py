@@ -12,17 +12,23 @@ jaxmarl = pytest.importorskip("jaxmarl")
 from ia_mappo.analysis import analyze_passive_mappo
 from ia_mappo.estimators import ratio_terms
 from ia_mappo.games import Game, make_game
+from ia_mappo.moments import bernoulli_chi_squared
 from ia_mappo.mappo import (
     CooperativeMatrixEnv,
     categorical_kl_and_chi2,
     compute_candidate_passive_diagnostics,
     compute_shared_team_gae,
+    compute_shared_team_mc_advantages,
     default_mpe_config,
+    episode_segment_pseudo_values,
     evaluate_checkpoint_pair,
     make_crn_evaluator,
+    make_heldout_old_rollout_fn,
+    prepare_mappo_env,
     run_mappo_instrumented,
     run_passive_mappo_experiment,
     run_upstream_scan_baseline,
+    split_eval_keys,
     unflatten_actor_axis,
 )
 from ia_mappo.mappo.diagnostics import _safe_ratio_decomposition
@@ -282,9 +288,128 @@ def test_passive_mappo_runner_end_to_end(tmp_path: Path):
 
     ana = analyze_passive_mappo(tmp_path / "mappo_out", tmp_path / "mappo_ana", n_boot=30, seed=0)
     assert ana["meta"]["max_old_logp_replay_diff"] < 1e-4
+    assert ana["meta"]["max_ho_old_logp_replay_diff"] < 1e-4
+    assert ana["meta"]["has_heldout_decomposition"] is True
+    assert ana["meta"]["primary_cluster_mode"] == "ep"
     assert (tmp_path / "mappo_ana" / "mappo_report.md").is_file()
     assert (tmp_path / "mappo_ana" / "mappo_predictive.csv").is_file()
     assert (tmp_path / "mappo_ana" / "mappo_uncertainty.csv").is_file()
+    assert (tmp_path / "mappo_ana" / "mappo_decomposition.csv").is_file()
+    assert len(ana["decomposition"]) >= 2
+
+
+def test_categorical_chi2_direction_and_support():
+    # Strongly asymmetric binary probs where chi^2(q || p) != chi^2(p || q)
+    p = np.array([0.2, 0.85, 0.1], dtype=np.float64)
+    q = np.array([0.6, 0.50, 0.35], dtype=np.float64)
+    lo = np.log(np.stack([1.0 - p, p], axis=-1))[None, None, :, :]
+    ln = np.log(np.stack([1.0 - q, q], axis=-1))[None, None, :, :]
+    act = np.ones((1, 1, 3), dtype=bool)
+    res = categorical_kl_and_chi2(lo, ln, act)
+    expected_chi2 = float(np.sum(bernoulli_chi_squared(p, q)))
+    reverse_chi2 = float(np.sum(bernoulli_chi_squared(q, p)))
+    assert abs(expected_chi2 - reverse_chi2) > 0.5
+    np.testing.assert_allclose(res["chi2_sum_mean"], expected_chi2, atol=1e-12)
+    assert res["chi2_valid_frac"] == 1.0
+
+    # q(a)=0 where p(a)>0 is valid for E_p[(q/p - 1)^2]; p=(0.5,0.5), q=(1,0) => chi^2(q||p) = 1.0
+    lo_ok = np.array([[[[0.0, 0.0]]]], dtype=np.float64)
+    ln_ok = np.array([[[[0.0, -1e9]]]], dtype=np.float64)
+    res_ok = categorical_kl_and_chi2(lo_ok, ln_ok, np.ones((1, 1, 1), dtype=bool))
+    assert res_ok["chi2_valid_frac"] == 1.0
+    np.testing.assert_allclose(res_ok["chi2_sum_mean"], 1.0, atol=1e-12)
+
+    # p(a)=0 where q(a)>0 violates importance-sampling support => chi2_valid_frac = 0.0
+    lo_bad = np.array([[[[0.0, -1e9]]]], dtype=np.float64)
+    ln_bad = np.array([[[[0.0, 0.0]]]], dtype=np.float64)
+    res_bad = categorical_kl_and_chi2(lo_bad, ln_bad, np.ones((1, 1, 1), dtype=bool))
+    assert res_bad["chi2_valid_frac"] == 0.0
+    assert np.isnan(res_bad["chi2_sum_mean"])
+
+
+def test_episode_segment_pseudo_values_identities():
+    rng = np.random.default_rng(77)
+    g1 = rng.normal(0.3, 1.0, size=(12, 4))
+    pair = rng.normal(-0.1, 0.5, size=(12, 4))
+
+    # 1. Unequal/truncated episodes preserve exact transition mean
+    dones = np.zeros((12, 4), dtype=bool)
+    dones[[3, 9], 0] = True
+    dones[[4, 8, 11], 1] = True
+    dones[[5], 2] = True
+    # env 3 has no termination -> 1 trailing segment
+    x_ep, y_ep, n_seg = episode_segment_pseudo_values(g1, pair, dones)
+    assert n_seg == 3 + 3 + 2 + 1
+    np.testing.assert_allclose(np.mean(x_ep), np.mean(g1), atol=1e-12)
+    np.testing.assert_allclose(np.mean(y_ep), np.mean(pair), atol=1e-12)
+
+    # 2. All-False done reduces identically to env-level means
+    x_env, y_env, n_env = episode_segment_pseudo_values(g1, pair, np.zeros((12, 4), dtype=bool))
+    assert n_env == 4
+    np.testing.assert_allclose(x_env, np.mean(g1, axis=0), atol=1e-12)
+    np.testing.assert_allclose(y_env, np.mean(pair, axis=0), atol=1e-12)
+
+    # 3. All-True done reduces identically to transition-level values
+    x_tr, y_tr, n_tr = episode_segment_pseudo_values(g1, pair, np.ones((12, 4), dtype=bool))
+    assert n_tr == 48
+    np.testing.assert_allclose(x_tr, g1.T.ravel(), atol=1e-12)
+    np.testing.assert_allclose(y_tr, pair.T.ravel(), atol=1e-12)
+
+
+def test_heldout_rollout_matches_crn_evaluator_and_smax_map_name():
+    # Verify SMAX map_name convenience resolution
+    env_smax, cfg_smax, use_av_smax = prepare_mappo_env(
+        default_mpe_config(
+            ENV_NAME="HeuristicEnemySMAX",
+            ENV_KWARGS={"map_name": "2s3z"},
+            NUM_ENVS=4,
+            NUM_STEPS=8,
+            TOTAL_TIMESTEPS=32,
+            NUM_MINIBATCHES=2,
+        )
+    )
+    assert use_av_smax is True
+    assert env_smax.num_agents == 5
+    assert cfg_smax["NUM_ACTORS"] == 20
+
+    # Verify held-out rollout returns bit-for-bit identical rewards/dones to make_crn_evaluator
+    cfg = default_mpe_config(
+        ENV_NAME="MPE_simple_spread_v3",
+        NUM_ENVS=4,
+        NUM_STEPS=16,
+        TOTAL_TIMESTEPS=64,
+        FC_DIM_SIZE=16,
+        GRU_HIDDEN_DIM=16,
+        UPDATE_EPOCHS=1,
+        NUM_MINIBATCHES=2,
+    )
+    verified = []
+
+    def _hook(u_step, aux, ctx):
+        ev_fn = make_crn_evaluator(ctx["env"], ctx["actor_network"], ctx["use_avail_actions"], ctx["config"], 4, 26)
+        ho_fn = make_heldout_old_rollout_fn(
+            ctx["env"], ctx["actor_network"], ctx["critic_network"], ctx["use_avail_actions"], ctx["config"], 4, 26
+        )
+        k_reset, k_env, k_act_old, _ = split_eval_keys(1234)
+        r_crn, d_crn = ev_fn(aux["old_actor_params"], k_reset, k_env, k_act_old)
+        r_ho, d_ho, ho_tb, ho_h0, ho_lv = ho_fn(
+            aux["old_actor_params"], aux["old_critic_params"], k_reset, k_env, k_act_old
+        )
+        np.testing.assert_array_equal(np.asarray(r_ho), np.asarray(r_crn))
+        np.testing.assert_array_equal(np.asarray(d_ho), np.asarray(d_crn))
+
+        n_ag = ctx["env"].num_agents
+        ho_rew = unflatten_actor_axis(np.asarray(ho_tb.reward), n_ag, 4)
+        ho_val = unflatten_actor_axis(np.asarray(ho_tb.value), n_ag, 4)
+        ho_lv_en = np.asarray(ho_lv).reshape((n_ag, 4)).T
+        ho_gd = unflatten_actor_axis(np.asarray(ho_tb.global_done), n_ag, 4)[:, :, 0].astype(bool)
+        adv_mc, _, comp_frac = compute_shared_team_mc_advantages(ho_rew, ho_val, ho_lv_en, ho_gd, 0.99)
+        assert adv_mc.shape == (26, 4)
+        assert comp_frac == 1.0  # JaxMARL MPE sets done["__all__"] at step index 25 (26 steps/episode)
+        verified.append(True)
+
+    run_mappo_instrumented(cfg, jax.random.PRNGKey(11), diag_updates=[0], on_update_snapshot=_hook)
+    assert verified == [True]
 
 
 def test_smax_avail_actions_and_dead_agent_mask():
