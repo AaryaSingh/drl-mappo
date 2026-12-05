@@ -25,7 +25,7 @@ from .pr3_stats import CANONICAL_PR3_SUITES, analyze_additive_cov_suite, run_pr3
 from .report import render_report
 
 def __getattr__(name: str) -> Any:
-    if name in ("analyze_passive_mappo", "render_mappo_report"):
+    if name in ("TARGET_TO_SE_COL", "analyze_passive_mappo", "render_mappo_report", "resolve_target_se_col"):
         from . import mappo_analysis
 
         return getattr(mappo_analysis, name)
@@ -63,6 +63,7 @@ __all__ = [
     "METHODS",
     "ORACLE_FOR",
     "SHRINKAGE_ESTIMATORS",
+    "TARGET_TO_SE_COL",
     "CandidateTable",
     "TrialTable",
     "analyze_passive_mappo",
@@ -92,6 +93,7 @@ __all__ = [
     "render_mappo_report",
     "render_pr3_report",
     "render_report",
+    "resolve_target_se_col",
     "run_analysis",
     "run_pr3_all",
     "run_pr3_analysis",

@@ -8,6 +8,7 @@ import pytest
 
 from ia_mappo.analysis import (
     CANONICAL_PR3_SUITES,
+    TARGET_TO_SE_COL,
     TrialTable,
     analyze_passive_mappo,
     analyze_stratum,
@@ -24,6 +25,7 @@ from ia_mappo.analysis import (
     paired_cluster_ttest_pvalue,
     render_pr3_report,
     render_report,
+    resolve_target_se_col,
     run_analysis,
     run_pr3_all,
     run_pr3_analysis,
@@ -683,6 +685,11 @@ def test_analyze_passive_mappo_run_grouped_cv(tmp_path: Path):
                 "team_kl_mean": kl,
                 "eval_diff_step_return": y,
                 "eval_diff_step_se": 0.01,
+                "eval_diff_disc_ep_return": y * 4.0,
+                "eval_diff_disc_ep_se": 0.04,
+                "train_seed": grp_idx % 3,
+                "env_steps_so_far": (step + 1) * 1024,
+                "actor_epoch": step % 4,
                 "raw_env_g1": g1,
                 "raw_env_pair": i2,
                 "raw_env_g2": g1 + i2,
@@ -714,6 +721,77 @@ def test_analyze_passive_mappo_run_grouped_cv(tmp_path: Path):
     write_csv(in_dir / "checkpoints.csv", rows)
     out = analyze_passive_mappo(in_dir, tmp_path / "mappo_out", n_boot=40, seed=0)
     assert out["meta"]["n_groups"] == 6
-    pred_map = {(r["slice"], r["adv_scale"], r["model"]): r for r in out["predictive"]}
-    assert pred_map[("all_marl", "raw", "m2_kl_g1_i2")]["d_rmse_vs_m1_ci_hi"] < 0.0
+    assert out["meta"]["target_se_col"] == "eval_diff_step_se"
+    pred_map = {(r["cv_scheme"], r["slice"], r["adv_scale"], r["model"]): r for r in out["predictive"]}
+    assert pred_map[("run_grouped", "all_marl", "raw", "m2_kl_g1_i2")]["d_rmse_vs_m1_ci_hi"] < 0.0
+    for req_model in (
+        "m0_intercept",
+        "m0_kl",
+        "m1_kl_g1",
+        "m2a_kl_g2",
+        "m2_kl_g1_i2",
+        "m3a_kl_cov_pp",
+        "m3b_kl_cov_pp_var",
+        "m4_kl_g1_var",
+        "baseline_stage",
+    ):
+        assert ("run_grouped", "all_marl", "raw", req_model) in pred_map
+        assert ("leave_one_seed_out", "all_marl", "raw", req_model) in pred_map
     assert (tmp_path / "mappo_out" / "mappo_report.md").is_file()
+    assert (tmp_path / "mappo_out" / "mappo_oos_intervals.csv").is_file()
+    assert (tmp_path / "mappo_out" / "mappo_eval_reliability.csv").is_file()
+
+    # Discounted return auto-pairs eval_diff_disc_ep_se and strictly rejects mismatched step SE
+    disc_out = analyze_passive_mappo(
+        in_dir, tmp_path / "mappo_disc", n_boot=20, seed=0, target_col="eval_diff_disc_ep_return"
+    )
+    assert disc_out["meta"]["target_se_col"] == TARGET_TO_SE_COL["eval_diff_disc_ep_return"]
+    assert resolve_target_se_col("eval_diff_disc_ep_return") == "eval_diff_disc_ep_se"
+    with pytest.raises(ValueError, match="must pair with SE column"):
+        analyze_passive_mappo(
+            in_dir,
+            tmp_path / "mappo_bad",
+            n_boot=20,
+            seed=0,
+            target_col="eval_diff_disc_ep_return",
+            target_se_col="eval_diff_step_se",
+        )
+
+    # Held-out GAE/MC gap columns produce non-causal decomposition summaries & report headers
+    ho_rows = []
+    for r in rows:
+        rr = dict(r)
+        for pfx_src, pfx_dst, mult in (
+            ("raw_env_", "raw_ep_", 1.0),
+            ("norm_env_", "norm_ep_", 1.0),
+            ("raw_env_", "ho_gae_ep_", 0.9),
+            ("raw_env_", "ho_mc_ep_", 0.85),
+        ):
+            for suf in ("g1", "pair", "g2", "g_pp", "g_cov_pp", "g_cf_full_cov", "sigma2_sq", "sigma12"):
+                rr[f"{pfx_dst}{suf}"] = float(r[f"{pfx_src}{suf}"]) * mult
+            rr[f"{pfx_dst}g1_se"] = float(r["raw_env_g1_se"]) * mult
+            rr[f"{pfx_dst}g2_se"] = float(r["raw_env_g2_se"]) * mult
+            rr[f"{pfx_dst}se_cov_pp"] = float(r["raw_env_se_cov_pp"]) * mult
+        rr.update({
+            "ho_team_kl_mean": rr["team_kl_mean"],
+            "train_heldout_surrogate_gap_g1": float(rr["raw_env_g1"]) * 0.1,
+            "train_heldout_surrogate_gap_g2": float(rr["raw_env_g2"]) * 0.1,
+            "gae_mc_surrogate_gap_g1": float(rr["raw_env_g1"]) * 0.05,
+            "gae_mc_surrogate_gap_g2": float(rr["raw_env_g2"]) * 0.05,
+            "return_surrogate_residual_g2": float(rr["eval_diff_step_return"]) - float(rr["raw_env_g2"]) * 0.85,
+            "return_surrogate_residual_jis": float(rr["eval_diff_step_return"]) - float(rr["raw_env_g2"]) * 0.85,
+            "ho_completed_step_frac": 0.9,
+            "n_episode_segments": 4,
+            "ho_n_episode_segments": 4,
+            "chi2_sum_mean": 0.04,
+        })
+        ho_rows.append(rr)
+    ho_in = tmp_path / "mappo_ho_in"
+    ho_in.mkdir()
+    write_csv(ho_in / "checkpoints.csv", ho_rows)
+    ho_an = analyze_passive_mappo(ho_in, tmp_path / "mappo_ho_out", n_boot=20, refit_boot=10, seed=0)
+    assert ho_an["meta"]["primary_scale"] == "ho_gae"
+    assert (tmp_path / "mappo_ho_out" / "mappo_decomposition.csv").is_file()
+    rep = (tmp_path / "mappo_ho_out" / "mappo_report.md").read_text()
+    assert "Empirical Surrogate-Gap & Return-Residual Summary (Non-Causal Diagnostic)" in rep
+    assert "Mean Overfit" not in rep

@@ -11,7 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..crossfit import crossfit_shrinkage
+from ..crossfit import crossfit_from_split_moments, crossfit_shrinkage
 from ..moments import PairedRunningStats, batch_moments, joint_is_diagnostics
 from ..shrinkage import predict_practical_shrinkage
 
@@ -172,6 +172,25 @@ def episode_segment_pseudo_values(
     return x_tilde, y_tilde, n_seg
 
 
+def episode_segment_crossfit_folds(
+    g1_te: np.ndarray,
+    pair_te: np.ndarray,
+    global_done_te: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Split independent environments first, then compute fold-isolated episode pseudo-values."""
+    g1 = np.asarray(g1_te, dtype=np.float64)
+    pair = np.asarray(pair_te, dtype=np.float64)
+    dones = np.asarray(global_done_te, dtype=bool)
+    n_envs = g1.shape[1]
+    e_split = n_envs // 2
+    if e_split < 1 or (n_envs - e_split) < 1:
+        empty = np.empty(0, dtype=np.float64)
+        return empty, empty, empty, empty
+    x_a, y_a, _ = episode_segment_pseudo_values(g1[:, :e_split], pair[:, :e_split], dones[:, :e_split])
+    x_b, y_b, _ = episode_segment_pseudo_values(g1[:, e_split:], pair[:, e_split:], dones[:, e_split:])
+    return x_a, y_a, x_b, y_b
+
+
 def categorical_kl_and_chi2(
     logits_old: np.ndarray,
     logits_new: np.ndarray,
@@ -257,54 +276,22 @@ def _safe_ratio_decomposition(
     }
 
 
-def _summarize_shrinkage_on_arrays(g1_arr: np.ndarray, pair_arr: np.ndarray, prefix: str) -> dict[str, float]:
-    """Compute fixed, naive, pp, cov_pp, asym_cov_pp, and cf_half/cf_full shrinkage estimates cleanly."""
+def _summarize_shrinkage_on_arrays(
+    g1_arr: np.ndarray,
+    pair_arr: np.ndarray,
+    prefix: str,
+    *,
+    fold_arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
+) -> dict[str, float]:
+    """Compute fixed, naive, pp, cov_pp, asym_cov_pp, and fold-isolated cf_half/cf_full estimates."""
     if g1_arr.size < 4:
         mom = batch_moments(g1_arr, pair_arr)
-        out: dict[str, float] = {
-            f"{prefix}g1": mom.g1_hat,
-            f"{prefix}pair": mom.i2_hat,
-            f"{prefix}g2": mom.g1_hat + mom.i2_hat,
-            f"{prefix}v1": mom.v1,
-            f"{prefix}v2": mom.v2,
-            f"{prefix}c12": mom.c12,
-            f"{prefix}sigma1_sq": mom.sigma1_sq_hat,
-            f"{prefix}sigma2_sq": mom.sigma2_sq_hat,
-            f"{prefix}sigma12": mom.sigma12_hat,
-            f"{prefix}g1_se": math.sqrt(mom.sigma1_sq_hat),
-            f"{prefix}g2_se": math.sqrt(max(0.0, mom.sigma1_sq_hat + mom.sigma2_sq_hat + 2.0 * mom.sigma12_hat)),
-        }
-        for fixed_l, lbl in ((0.25, "fixed_025"), (0.50, "fixed_050"), (0.75, "fixed_075")):
-            fe = predict_practical_shrinkage(
-                mom.g1_hat, mom.i2_hat, mom.sigma1_sq_hat, mom.sigma2_sq_hat, mom.sigma12_hat, method="fixed", fixed_val=fixed_l
-            )
-            out[f"{prefix}g_{lbl}"] = fe.gain_hat
-            out[f"{prefix}se_{lbl}"] = fe.se_hat
-        cov_lam = 0.0
-        for meth in ("naive", "pp", "cov_pp"):
-            est = predict_practical_shrinkage(mom.g1_hat, mom.i2_hat, mom.sigma1_sq_hat, mom.sigma2_sq_hat, mom.sigma12_hat, method=meth)
-            out[f"{prefix}lam_{meth}"] = est.lam
-            out[f"{prefix}g_{meth}"] = est.gain_hat
-            out[f"{prefix}se_{meth}"] = est.se_hat
-            if meth == "cov_pp":
-                cov_lam = est.lam
-        lam_asym = 1.0 if mom.i2_hat < 0.0 else cov_lam
-        asym_est = predict_practical_shrinkage(
-            mom.g1_hat, mom.i2_hat, mom.sigma1_sq_hat, mom.sigma2_sq_hat, mom.sigma12_hat, method="fixed", fixed_val=lam_asym
-        )
-        out[f"{prefix}lam_asym_cov_pp"] = asym_est.lam
-        out[f"{prefix}g_asym_cov_pp"] = asym_est.gain_hat
-        out[f"{prefix}se_asym_cov_pp"] = asym_est.se_hat
-        for cf_m in ("cf_half", "cf_full"):
-            out[f"{prefix}lam_{cf_m}_cov"] = float("nan")
-            out[f"{prefix}g_{cf_m}_cov"] = float("nan")
-            out[f"{prefix}se_{cf_m}_cov"] = float("nan")
-        return out
+    else:
+        acc = PairedRunningStats()
+        acc.update(g1_arr, pair_arr)
+        mom = acc.finalize()
 
-    acc = PairedRunningStats()
-    acc.update(g1_arr, pair_arr)
-    mom = acc.finalize()
-    out = {
+    out: dict[str, float] = {
         f"{prefix}g1": mom.g1_hat,
         f"{prefix}pair": mom.i2_hat,
         f"{prefix}g2": mom.g1_hat + mom.i2_hat,
@@ -341,11 +328,27 @@ def _summarize_shrinkage_on_arrays(g1_arr: np.ndarray, pair_arr: np.ndarray, pre
     out[f"{prefix}lam_asym_cov_pp"] = asym_est.lam
     out[f"{prefix}g_asym_cov_pp"] = asym_est.gain_hat
     out[f"{prefix}se_asym_cov_pp"] = asym_est.se_hat
+
     for cf_m in ("cf_half", "cf_full"):
-        cf = crossfit_shrinkage(g1_arr, pair_arr, mode=cf_m, cov_aware=True)
-        out[f"{prefix}lam_{cf_m}_cov"] = cf.lam_eff
-        out[f"{prefix}g_{cf_m}_cov"] = cf.gain_hat
-        out[f"{prefix}se_{cf_m}_cov"] = cf.se_plug_in
+        if fold_arrays is not None:
+            fa_g1, fa_pair, fb_g1, fb_pair = fold_arrays
+            if fa_g1.size >= 2 and fb_g1.size >= 2:
+                mom_a = batch_moments(fa_g1, fa_pair)
+                mom_b = batch_moments(fb_g1, fb_pair)
+                cf = crossfit_from_split_moments(mom_a, mom_b, mom_all=mom, mode=cf_m, cov_aware=True)
+                out[f"{prefix}lam_{cf_m}_cov"] = cf.lam_eff
+                out[f"{prefix}g_{cf_m}_cov"] = cf.gain_hat
+                out[f"{prefix}se_{cf_m}_cov"] = cf.se_plug_in
+                continue
+        elif g1_arr.size >= 4:
+            cf = crossfit_shrinkage(g1_arr, pair_arr, mode=cf_m, cov_aware=True)
+            out[f"{prefix}lam_{cf_m}_cov"] = cf.lam_eff
+            out[f"{prefix}g_{cf_m}_cov"] = cf.gain_hat
+            out[f"{prefix}se_{cf_m}_cov"] = cf.se_plug_in
+            continue
+        out[f"{prefix}lam_{cf_m}_cov"] = float("nan")
+        out[f"{prefix}g_{cf_m}_cov"] = float("nan")
+        out[f"{prefix}se_{cf_m}_cov"] = float("nan")
     return out
 
 
@@ -434,17 +437,34 @@ def compute_candidate_passive_diagnostics(
 
         g1_te = decomp["g1_te"]
         pair_te = decomp["pair_te"]
-        # 1. Naive transition-level aggregation across T * E
-        out.update(_summarize_shrinkage_on_arrays(g1_te.ravel(), pair_te.ravel(), prefix=f"{full_label}trans_"))
+        e_split = g1_te.shape[1] // 2
+        trans_folds = (
+            (
+                g1_te[:, :e_split].ravel(),
+                pair_te[:, :e_split].ravel(),
+                g1_te[:, e_split:].ravel(),
+                pair_te[:, e_split:].ravel(),
+            )
+            if e_split >= 1 and (g1_te.shape[1] - e_split) >= 1
+            else None
+        )
+        # 1. Naive transition-level aggregation (cross-fit split by independent env halves)
+        out.update(
+            _summarize_shrinkage_on_arrays(
+                g1_te.ravel(), pair_te.ravel(), prefix=f"{full_label}trans_", fold_arrays=trans_folds
+            )
+        )
         # 2. Parallel-environment cluster aggregation across E envs
         g1_env = np.mean(g1_te, axis=0)
         pair_env = np.mean(pair_te, axis=0)
         out.update(_summarize_shrinkage_on_arrays(g1_env, pair_env, prefix=f"{full_label}env_"))
         # 3. Episode-segment cluster-robust ratio aggregation across completed/truncated episodes
+        #    with strictly environment-isolated cross-fitting folds (no global mean leakage across folds)
         g1_ep, pair_ep, n_seg = episode_segment_pseudo_values(g1_te, pair_te, gd_te)
+        ep_folds = episode_segment_crossfit_folds(g1_te, pair_te, gd_te)
         if idx_adv == 0:
             out[f"{key_prefix}n_episode_segments"] = int(n_seg)
-        out.update(_summarize_shrinkage_on_arrays(g1_ep, pair_ep, prefix=f"{full_label}ep_"))
+        out.update(_summarize_shrinkage_on_arrays(g1_ep, pair_ep, prefix=f"{full_label}ep_", fold_arrays=ep_folds))
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     out[f"{key_prefix}diag_runtime_ms"] = float(elapsed_ms)
@@ -455,3 +475,130 @@ def compute_candidate_passive_diagnostics(
     else:
         out[f"{key_prefix}diag_peak_kb"] = float("nan")
     return out
+
+
+def _masked_moments(
+    old_logp: np.ndarray,
+    new_logp: np.ndarray,
+    logits_old: np.ndarray,
+    logits_new: np.ndarray,
+    team_adv_raw: np.ndarray,
+    active: np.ndarray,
+    step_mask: np.ndarray,
+    clip_eps: float,
+) -> dict[str, float]:
+    """Compute surrogate diagnostics restricted to a boolean `(T, E)` step mask."""
+    if not np.any(step_mask):
+        return {
+            "n_steps_used": 0,
+            "team_kl_mean": float("nan"),
+            "g1": float("nan"),
+            "i2": float("nan"),
+            "g2": float("nan"),
+            "cov_pp": float("nan"),
+        }
+    act_masked = active & step_mask[..., None]
+    kl = categorical_kl_and_chi2(logits_old, logits_new, act_masked)
+    dec = _safe_ratio_decomposition(old_logp, new_logp, team_adv_raw, act_masked, clip_eps=clip_eps)
+    w = step_mask.astype(np.float64)
+    denom = float(np.sum(w))
+    g1_vals = dec["g1_te"][step_mask]
+    pair_vals = dec["pair_te"][step_mask]
+    scale_kl = float(step_mask.size) / max(1.0, denom)
+    if g1_vals.size >= 4:
+        sm = _summarize_shrinkage_on_arrays(g1_vals, pair_vals, prefix="")
+        g1_v, i2_v, g2_v, cov_pp_v = sm["g1"], sm["pair"], sm["g2"], sm["g_cov_pp"]
+    else:
+        mom = batch_moments(g1_vals, pair_vals)
+        g1_v, i2_v = mom.g1_hat, mom.i2_hat
+        g2_v = g1_v + i2_v
+        cov_pp_v = g2_v
+    return {
+        "n_steps_used": int(denom),
+        "team_kl_mean": float(kl["team_kl_mean"] * scale_kl),
+        "g1": float(g1_v),
+        "i2": float(i2_v),
+        "g2": float(g2_v),
+        "cov_pp": float(cov_pp_v),
+    }
+
+
+def compute_recurrent_conditioning_audit(
+    *,
+    actor_network: Any,
+    base_actor_params: Any,
+    cand_actor_params: Any,
+    ac_init_hstate: jax.Array,
+    traj_batch: Any,
+    team_adv_raw: np.ndarray,
+    use_avail_actions: bool,
+    num_agents: int,
+    num_envs: int,
+    clip_eps: float,
+    burnin_steps: int = 8,
+) -> dict[str, dict[str, float]]:
+    """Compare stored-carry, zero-carry, burn-in, and post-reset full-episode recurrent evaluations."""
+    zero_h = jax.numpy.zeros_like(ac_init_hstate)
+
+    old_l_st, old_lp_st = _eval_actor_sequence_logits(
+        actor_network, base_actor_params, ac_init_hstate, traj_batch, use_avail_actions
+    )
+    new_l_st, new_lp_st = _eval_actor_sequence_logits(
+        actor_network, cand_actor_params, ac_init_hstate, traj_batch, use_avail_actions
+    )
+    old_l_z, old_lp_z = _eval_actor_sequence_logits(
+        actor_network, base_actor_params, zero_h, traj_batch, use_avail_actions
+    )
+    new_l_z, new_lp_z = _eval_actor_sequence_logits(
+        actor_network, cand_actor_params, zero_h, traj_batch, use_avail_actions
+    )
+
+    old_lp_st4 = unflatten_actor_axis(old_lp_st, num_agents, num_envs)
+    new_lp_st4 = unflatten_actor_axis(new_lp_st, num_agents, num_envs)
+    old_l_st4 = unflatten_actor_axis(old_l_st, num_agents, num_envs)
+    new_l_st4 = unflatten_actor_axis(new_l_st, num_agents, num_envs)
+
+    old_lp_z4 = unflatten_actor_axis(old_lp_z, num_agents, num_envs)
+    new_lp_z4 = unflatten_actor_axis(new_lp_z, num_agents, num_envs)
+    old_l_z4 = unflatten_actor_axis(old_l_z, num_agents, num_envs)
+    new_l_z4 = unflatten_actor_axis(new_l_z, num_agents, num_envs)
+
+    active = unflatten_actor_axis(np.asarray(traj_batch.active), num_agents, num_envs).astype(bool)
+    done_reset = unflatten_actor_axis(np.asarray(traj_batch.done), num_agents, num_envs).astype(bool)[:, :, 0]
+    t_steps = old_lp_st4.shape[0]
+    all_mask = np.ones((t_steps, num_envs), dtype=bool)
+
+    burnin_k = min(max(0, int(burnin_steps)), max(0, t_steps - 1))
+    burnin_mask = np.zeros((t_steps, num_envs), dtype=bool)
+    burnin_mask[burnin_k:, :] = True
+    seen_reset = np.cumsum(done_reset.astype(np.int32), axis=0) > 0
+
+    stored_m = _masked_moments(
+        old_lp_st4, new_lp_st4, old_l_st4, new_l_st4, team_adv_raw, active, all_mask, clip_eps
+    )
+    zero_m = _masked_moments(
+        old_lp_z4, new_lp_z4, old_l_z4, new_l_z4, team_adv_raw, active, all_mask, clip_eps
+    )
+    burnin_st_m = _masked_moments(
+        old_lp_st4, new_lp_st4, old_l_st4, new_l_st4, team_adv_raw, active, burnin_mask, clip_eps
+    )
+    post_reset_m = _masked_moments(
+        old_lp_st4, new_lp_st4, old_l_st4, new_l_st4, team_adv_raw, active, seen_reset, clip_eps
+    )
+
+    cand_diff_st_vs_z = float(np.max(np.abs(new_lp_st4 - new_lp_z4)))
+    old_diff_st_vs_z = float(np.max(np.abs(old_lp_st4 - old_lp_z4)))
+    cand_diff_post_reset = (
+        float(np.max(np.abs(new_lp_st4[seen_reset] - new_lp_z4[seen_reset]))) if np.any(seen_reset) else float("nan")
+    )
+
+    stored_m["max_cand_logp_diff_vs_zero"] = cand_diff_st_vs_z
+    stored_m["max_old_logp_diff_vs_zero"] = old_diff_st_vs_z
+    post_reset_m["max_cand_logp_diff_stored_vs_zero_post_reset"] = cand_diff_post_reset
+
+    return {
+        "stored_carry": stored_m,
+        "zero_carry": zero_m,
+        "burnin": burnin_st_m,
+        "post_reset_full_episode": post_reset_m,
+    }

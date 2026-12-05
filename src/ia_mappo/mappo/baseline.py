@@ -239,7 +239,12 @@ def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tup
     return env, cfg, use_avail
 
 
-def _build_mappo_components(config: dict[str, Any], raw_env: Any | None = None):
+def _build_mappo_components(
+    config: dict[str, Any],
+    raw_env: Any | None = None,
+    *,
+    capture_rollout_states: bool = False,
+):
     env, cfg, use_avail = prepare_mappo_env(config, raw_env=raw_env)
     action_dim = int(env.action_space(env.agents[0]).n)
     obs_dim = int(env.observation_space(env.agents[0]).shape[0])
@@ -296,6 +301,9 @@ def _build_mappo_components(config: dict[str, Any], raw_env: Any | None = None):
 
         def _env_step(rstate, _unused):
             train_states, env_state, last_obs, last_done, hstates, rng = rstate
+            env_state_pre = env_state
+            last_obs_pre = last_obs
+            ac_hstate_pre = hstates[0]
             rng, rng_act, rng_step = jax.random.split(rng, 3)
 
             obs_batch = batchify(last_obs, env.agents, cfg["NUM_ACTORS"])
@@ -349,9 +357,19 @@ def _build_mappo_components(config: dict[str, Any], raw_env: Any | None = None):
                 info=info,
             )
             next_rstate = (train_states, env_state, obsv, done_batch, (ac_hstate, cr_hstate), rng)
+            if capture_rollout_states:
+                return next_rstate, (transition, env_state_pre, last_obs_pre, ac_hstate_pre)
             return next_rstate, transition
 
-        runner_state, traj_batch = jax.lax.scan(_env_step, runner_state, None, cfg["NUM_STEPS"])
+        if capture_rollout_states:
+            runner_state, (traj_batch, rollout_env_states, rollout_obs, rollout_ac_hstates) = jax.lax.scan(
+                _env_step, runner_state, None, cfg["NUM_STEPS"]
+            )
+        else:
+            runner_state, traj_batch = jax.lax.scan(_env_step, runner_state, None, cfg["NUM_STEPS"])
+            rollout_env_states = None
+            rollout_obs = None
+            rollout_ac_hstates = None
 
         train_states, env_state, last_obs, last_done, hstates, rng = runner_state
         last_ws = last_obs["world_state"].swapaxes(0, 1).reshape((cfg["NUM_ACTORS"], -1))
@@ -474,6 +492,9 @@ def _build_mappo_components(config: dict[str, Any], raw_env: Any | None = None):
             "last_done": last_done,
             "last_cr_hstate": hstates[1],
             "epoch_actor_params": epoch_actor_params,
+            "rollout_env_states": rollout_env_states,
+            "rollout_obs": rollout_obs,
+            "rollout_ac_hstates": rollout_ac_hstates,
         }
         return (next_runner_state, update_steps + 1), aux_diag
 
@@ -519,10 +540,11 @@ def run_mappo_instrumented(
     raw_env: Any | None = None,
     diag_updates: Sequence[int] | None = None,
     on_update_snapshot: Callable[[int, dict[str, Any], dict[str, Any]], None] | None = None,
+    capture_rollout_states: bool = False,
 ) -> dict[str, Any]:
     """Execute identical MAPPO updates while streaming read-only unshuffled snapshots on selected updates."""
     env, cfg, use_avail, actor_net, critic_net, init_state, single_update_step, single_update_lean = (
-        _build_mappo_components(config, raw_env=raw_env)
+        _build_mappo_components(config, raw_env=raw_env, capture_rollout_states=capture_rollout_states)
     )
     diag_set = set(range(cfg["NUM_UPDATES"])) if diag_updates is None else set(int(u) for u in diag_updates)
 

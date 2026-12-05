@@ -1,0 +1,10 @@
+{
+  "input_dir": "results/pr4_mpe_sweep",
+  "target_col": "eval_diff_step_return",
+  "n_checkpoints": 1400,
+  "n_groups": 30,
+  "n_boot": 1000,
+  "max_old_logp_replay_diff": 9.5367431640625e-07,
+  "mean_diag_runtime_ms": 37.77682310868321,
+  "matrix_checks": {}
+}
