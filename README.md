@@ -39,6 +39,19 @@ uv run python -m ia_mappo.analysis \
   --bootstrap 2000 --seed 0
 ```
 
+## PR #4.2: cross-time second-order term T2 (Experiment E)
+
+In a multi-step MDP the return change expands as `ΔJ = G1 + I2 + T2 + O(δ³)`, where `T2 = E_old[Σ_t γ^t A_t U_t Σ_{k<t} U_k]` (`U_t = Σ_i u_{i,t}`) is the pair term across timesteps that I2 omits. `ia_mappo.multistep_temporal` checks this exactly and tests whether T2 is estimable from finite old-policy rollouts, including shrunk and lookback-decayed variants. Candidates are independent of the batch, so same-batch optimisation bias is out of scope.
+
+```bash
+# Exact comparison against ΔJ, replicated over seeds (seconds)
+uv run python -m ia_mappo.multistep_temporal exact --output results/pr42_temporal_exact
+
+# Finite-sample sweep: one seed per call (job array on PACE ICE: scripts/pace_ice/temporal_t2.sbatch)
+uv run python -m ia_mappo.multistep_temporal run --output results/pr42_temporal --seed 0
+uv run python -m ia_mappo.multistep_temporal aggregate --input results/pr42_temporal
+```
+
 ## Research gates
 
 1. Exact algebra: additive games have no higher-order correction; pairwise games have zero expected order >=3 residual. Three-way games are a deliberate negative control.
