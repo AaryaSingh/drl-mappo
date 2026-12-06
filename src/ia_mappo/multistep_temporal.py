@@ -532,14 +532,56 @@ def run_temporal_finite_sample(
 # ---------------------------------------------------------------------------
 
 
-def _load_trials(input_dir: Path) -> dict[str, np.ndarray]:
+def load_validated_seed_trials(
+    input_dir: Path,
+    *,
+    expected_seeds: int | None = None,
+    allow_mixed_meta: bool = False,
+) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+    """Load `seed_*/trials.npz` and verify seed completeness, preset config, and code_version."""
     paths = sorted(input_dir.glob("seed_*/trials.npz"))
     if not paths:
         raise FileNotFoundError(f"No seed_*/trials.npz under {input_dir}")
+
+    seed_dirs = [p.parent for p in paths]
+    if expected_seeds is not None:
+        exp_names = {f"seed_{s}" for s in range(int(expected_seeds))}
+        got_names = {d.name for d in seed_dirs}
+        missing = sorted(exp_names - got_names)
+        extra = sorted(got_names - exp_names)
+        if missing or extra:
+            raise ValueError(
+                f"Seed completeness check failed under {input_dir}: expected {expected_seeds} seeds "
+                f"(missing={missing[:5]}, extra={extra[:5]})"
+            )
+
+    configs: list[str] = []
+    code_versions: list[str] = []
+    for sd in seed_dirs:
+        cfg_path = sd / "config.json"
+        if cfg_path.is_file():
+            meta = json.loads(cfg_path.read_text())
+            configs.append(json.dumps(meta.get("config", {}), sort_keys=True))
+            code_versions.append(str(meta.get("code_version", "")))
+
+    if not allow_mixed_meta:
+        if len(set(configs)) > 1:
+            raise ValueError(f"Inconsistent seed configs under {input_dir} (pass allow_mixed_meta=True to override)")
+        if len(set(code_versions)) > 1:
+            raise ValueError(
+                f"Inconsistent code_version values under {input_dir}: {sorted(set(code_versions))} "
+                "(pass allow_mixed_meta=True to override)"
+            )
+
     parts = [dict(np.load(p, allow_pickle=False)) for p in paths]
     cols = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
-    cols["_n_seed_dirs"] = np.asarray(len(paths))
-    return cols
+    meta_info = {
+        "n_seeds": len(paths),
+        "seed_dirs": [d.name for d in seed_dirs],
+        "code_versions": sorted(set(code_versions)),
+        "config": json.loads(configs[0]) if configs else None,
+    }
+    return cols, meta_info
 
 
 def _codes(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -553,11 +595,15 @@ def summarize_temporal_runs(
     *,
     n_boot: int = 500,
     seed: int = 0,
+    expected_seeds: int | None = None,
+    allow_mixed_meta: bool = False,
 ) -> dict[str, Any]:
     """Pool per-seed trials into slice-level RMSE and sign-error tables with MDP-clustered bootstrap CIs."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    cols = _load_trials(input_dir)
-    n_seed_dirs = int(cols.pop("_n_seed_dirs"))
+    cols, agg_meta = load_validated_seed_trials(
+        input_dir, expected_seeds=expected_seeds, allow_mixed_meta=allow_mixed_meta
+    )
+    n_seed_dirs = int(agg_meta["n_seeds"])
     n_rows = cols["seed"].size
     rng = np.random.default_rng(seed)
 
@@ -663,10 +709,12 @@ def summarize_temporal_runs(
 
     report = render_temporal_report(pooled, n_seed_dirs=n_seed_dirs, n_rows=int(n_rows), n_boot=n_boot)
     (output_dir / "temporal_report.md").write_text(report)
+    (output_dir / "aggregate_meta.json").write_text(json.dumps({**agg_meta, "n_rows": int(n_rows), "n_boot": n_boot}, indent=2) + "\n")
     return {
         "n_seeds": n_seed_dirs,
         "n_rows": int(n_rows),
         "pooled": pooled,
+        "agg_meta": agg_meta,
         "report_path": str(output_dir / "temporal_report.md"),
     }
 
@@ -839,6 +887,8 @@ def main() -> None:
     p_agg.add_argument("--output", type=Path, default=None)
     p_agg.add_argument("--bootstrap", type=int, default=500)
     p_agg.add_argument("--seed", type=int, default=0)
+    p_agg.add_argument("--expected-seeds", type=int, default=None)
+    p_agg.add_argument("--allow-mixed-meta", action="store_true")
 
     args = p.parse_args()
     if args.command == "exact":
@@ -850,7 +900,14 @@ def main() -> None:
         print(f"Wrote {meta['n_rows']} rows to {out} in {meta['runtime_s']:.1f}s")
     else:
         out = args.output if args.output is not None else args.input / "analysis"
-        res = summarize_temporal_runs(args.input, out, n_boot=args.bootstrap, seed=args.seed)
+        res = summarize_temporal_runs(
+            args.input,
+            out,
+            n_boot=args.bootstrap,
+            seed=args.seed,
+            expected_seeds=args.expected_seeds,
+            allow_mixed_meta=args.allow_mixed_meta,
+        )
         print(f"Pooled {res['n_seeds']} seeds ({res['n_rows']} rows) into {res['report_path']}")
 
 

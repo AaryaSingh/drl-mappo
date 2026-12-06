@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from ia_mappo.multistep_budget import (
     ADV_NAMES,
@@ -152,3 +153,6 @@ def test_error_budget_sweep_and_report(tmp_path: Path):
         assert heading in report
     for row in res["summary"]:
         assert row["rel_g1"] == 0.0 and row["rmse_g1"] > 0.0
+
+    with pytest.raises(ValueError, match="Seed completeness check failed"):
+        summarize_error_budget(run_dir, tmp_path / "analysis_incomplete", n_boot=10, expected_seeds=4)

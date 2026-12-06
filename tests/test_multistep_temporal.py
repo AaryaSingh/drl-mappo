@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from ia_mappo.multistep_mdp import evaluate_policy_exact, make_cooperative_mdp
 from ia_mappo.multistep_temporal import (
@@ -141,3 +142,15 @@ def test_exact_check_and_finite_sample_sweep_write_outputs(tmp_path: Path):
         assert row["n_clusters"] == 2 * len(cfg.transition_modes) * len(cfg.taus) * cfg.n_mdps_per_cell
         assert row["rel_g2t_lo"] <= row["rel_g2t_hi"]
         assert row["rmse_g1"] > 0.0
+
+    with pytest.raises(ValueError, match="Seed completeness check failed"):
+        summarize_temporal_runs(run_dir, tmp_path / "analysis_incomplete", n_boot=10, expected_seeds=4)
+
+    # Mismatched code_version across seeds fails fast unless allow_mixed_meta=True
+    import json
+    cfg1 = run_dir / "seed_1" / "config.json"
+    meta1 = json.loads(cfg1.read_text())
+    meta1["code_version"] = "different_sha"
+    cfg1.write_text(json.dumps(meta1))
+    with pytest.raises(ValueError, match="Inconsistent code_version"):
+        summarize_temporal_runs(run_dir, tmp_path / "analysis_mixed", n_boot=10)
