@@ -1,0 +1,120 @@
+{
+  "seed": 6200,
+  "runs": [
+    {
+      "run_id": "hanabi_w64_e4",
+      "regime": "width_scaling",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_NAME": "hanabi",
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.0005,
+        "ANNEAL_LR": false,
+        "MASK_INACTIVE_ACTOR_LOSS": true
+      }
+    },
+    {
+      "run_id": "hanabi_w256_e4",
+      "regime": "width_scaling",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_NAME": "hanabi",
+        "FC_DIM_SIZE": 256,
+        "GRU_HIDDEN_DIM": 256,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.0005,
+        "ANNEAL_LR": false,
+        "MASK_INACTIVE_ACTOR_LOSS": true
+      }
+    },
+    {
+      "run_id": "hanabi_w128_e2",
+      "regime": "reuse_scaling",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_NAME": "hanabi",
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 2,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.0005,
+        "ANNEAL_LR": false,
+        "MASK_INACTIVE_ACTOR_LOSS": true
+      }
+    },
+    {
+      "run_id": "hanabi_w128_e8",
+      "regime": "reuse_aggressive",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_NAME": "hanabi",
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.0005,
+        "ANNEAL_LR": false,
+        "MASK_INACTIVE_ACTOR_LOSS": true
+      }
+    },
+    {
+      "run_id": "hanabi_w128_e16",
+      "regime": "reuse_aggressive",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_NAME": "hanabi",
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 16,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.0005,
+        "ANNEAL_LR": false,
+        "MASK_INACTIVE_ACTOR_LOSS": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "seed": 6000,
+  "runs": [
+    {
+      "run_id": "hanabi_pilot_w128_e4",
+      "regime": "nominal",
+      "seeds": [0],
+      "eval_envs": 16,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "max_diag_updates": 3,
+      "checkpoint_every": 16,
+      "mappo": {
+        "ENV_NAME": "hanabi",
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": true,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 32,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 131072,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.0005,
+        "ANNEAL_LR": false,
+        "MASK_INACTIVE_ACTOR_LOSS": true
+      }
+    }
+  ]
+}

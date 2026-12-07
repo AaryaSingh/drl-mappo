@@ -90,6 +90,50 @@ class SMAXWorldStateWrapper(JaxMARLWrapper):
         return self._world_state_size
 
 
+class HanabiWorldStateWrapper(JaxMARLWrapper):
+    """Centralized-critic world_state + legal-action masking wrapper for JaxMARL Hanabi.
+
+    Concatenates all agents' observations into `obs['world_state']` (with optional agent-ID
+    one-hot) for the centralized critic without modifying individual actor observations `obs[a]`.
+    """
+
+    def __init__(self, env: MultiAgentEnv, obs_with_agent_id: bool = True) -> None:
+        super().__init__(env)
+        self.obs_with_agent_id = bool(obs_with_agent_id)
+        obs_sum = 0
+        for a in self._env.agents:
+            sp_shape = self._env.observation_space(a).shape
+            obs_sum += int(sp_shape[-1]) if isinstance(sp_shape, tuple) else int(sp_shape)
+        self._world_state_size = obs_sum + (self._env.num_agents if self.obs_with_agent_id else 0)
+
+    def get_avail_actions(self, state: Any) -> dict[str, jax.Array]:
+        return self._env.get_legal_moves(state)
+
+    @partial(jax.jit, static_argnums=0)
+    def reset(self, key: PRNGKeyArray) -> Tuple[dict[str, Any], Any]:
+        obs, env_state = self._env.reset(key)
+        obs["world_state"] = self.world_state(obs)
+        return obs, env_state
+
+    @partial(jax.jit, static_argnums=0)
+    def step(self, key: PRNGKeyArray, state: Any, action: Any) -> Tuple[dict[str, Any], Any, Any, Any, Any]:
+        obs, env_state, reward, done, info = self._env.step(key, state, action)
+        obs["world_state"] = self.world_state(obs)
+        return obs, env_state, reward, done, info
+
+    @partial(jax.jit, static_argnums=0)
+    def world_state(self, obs: dict[str, Any]) -> jax.Array:
+        all_obs = jnp.concatenate([obs[a] for a in self._env.agents], axis=-1)
+        ws = jnp.expand_dims(all_obs, axis=0).repeat(self._env.num_agents, axis=0)
+        if not self.obs_with_agent_id:
+            return ws
+        one_hot = jnp.eye(self._env.num_agents, dtype=ws.dtype)
+        return jnp.concatenate((ws, one_hot), axis=1)
+
+    def world_state_size(self) -> int:
+        return self._world_state_size
+
+
 @struct.dataclass
 class MatrixEnvState:
     """State for the JaxMARL-compatible cooperative matrix game."""

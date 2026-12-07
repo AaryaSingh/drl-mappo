@@ -37,6 +37,7 @@ from .wrappers import (
     UPSTREAM_JAXMARL_COMMIT,
     UPSTREAM_JAXMARL_LICENSE,
     UPSTREAM_JAXMARL_REPO,
+    HanabiWorldStateWrapper,
     SMAXWorldStateWrapper,
     WorldStateWrapper,
 )
@@ -65,6 +66,39 @@ def default_mpe_config(**overrides: Any) -> dict[str, Any]:
         "ENV_KWARGS": {},
         "ANNEAL_LR": True,
         "USE_AVAIL_ACTIONS": None,
+        "MASK_INACTIVE_ACTOR_LOSS": False,
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": True,
+        "SEED": 0,
+    }
+    cfg.update(copy.deepcopy(overrides))
+    return cfg
+
+
+def default_hanabi_config(**overrides: Any) -> dict[str, Any]:
+    """Return Hanabi recurrent MAPPO baseline config (upstream Hanabi PPO reference + width 128)."""
+    cfg: dict[str, Any] = {
+        "LR": 5e-4,
+        "NUM_ENVS": 128,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10_000_000,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "GAMMA": 0.99,
+        "GAE_LAMBDA": 0.95,
+        "CLIP_EPS": 0.2,
+        "SCALE_CLIP_EPS": False,
+        "ENT_COEF": 0.01,
+        "VF_COEF": 0.5,
+        "MAX_GRAD_NORM": 0.5,
+        "ACTIVATION": "relu",
+        "ENV_NAME": "hanabi",
+        "ENV_KWARGS": {},
+        "ANNEAL_LR": False,
+        "USE_AVAIL_ACTIONS": True,
+        "MASK_INACTIVE_ACTOR_LOSS": True,
         "ACTOR_ARCH": "gru",
         "SHARE_ACTOR_PARAMS": True,
         "SEED": 0,
@@ -331,7 +365,8 @@ def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tup
 
     is_mpe = cfg.get("ENV_NAME", "").startswith("MPE_") and raw_env is None
     is_smax = "SMAX" in cfg.get("ENV_NAME", "") and raw_env is None
-    use_avail = bool(is_smax if cfg.get("USE_AVAIL_ACTIONS") is None else cfg["USE_AVAIL_ACTIONS"])
+    is_hanabi = "hanabi" in cfg.get("ENV_NAME", "").lower() and raw_env is None
+    use_avail = bool((is_smax or is_hanabi) if cfg.get("USE_AVAIL_ACTIONS") is None else cfg["USE_AVAIL_ACTIONS"])
 
     if is_mpe:
         env = WorldStateWrapper(env)
@@ -339,6 +374,9 @@ def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tup
     elif is_smax:
         env = SMAXWorldStateWrapper(env, obs_with_agent_id=cfg.get("OBS_WITH_AGENT_ID", True))
         env = SMAXLogWrapper(env)
+    elif is_hanabi:
+        env = HanabiWorldStateWrapper(env, obs_with_agent_id=cfg.get("OBS_WITH_AGENT_ID", True))
+        env = LogWrapper(env)
     else:
         env = WorldStateWrapper(env)
         env = LogWrapper(env)
@@ -353,7 +391,8 @@ def _build_mappo_components(
 ):
     env, cfg, use_avail = prepare_mappo_env(config, raw_env=raw_env)
     action_dim = int(env.action_space(env.agents[0]).n)
-    obs_dim = int(env.observation_space(env.agents[0]).shape[0])
+    _obs_shape = env.observation_space(env.agents[0]).shape
+    obs_dim = int(_obs_shape[0]) if isinstance(_obs_shape, tuple) else int(_obs_shape)
     world_dim = env.world_state_size()
     actor_network = build_actor_network(action_dim, cfg, env.num_agents)
     critic_network = CriticRNN(config=cfg)
@@ -520,13 +559,26 @@ def _build_mappo_components(
 
                     logratio = log_prob - tb_sub.log_prob
                     ratio = jnp.exp(logratio)
-                    gae_norm = (gae - gae.mean()) / (gae.std() + 1e-8)
-                    loss_a1 = ratio * gae_norm
-                    loss_a2 = jnp.clip(ratio, 1.0 - cfg["CLIP_EPS_EFF"], 1.0 + cfg["CLIP_EPS_EFF"]) * gae_norm
-                    loss_actor = -jnp.minimum(loss_a1, loss_a2).mean()
-                    entropy = pi.entropy().mean()
-                    approx_kl = ((ratio - 1.0) - logratio).mean()
-                    clip_frac = jnp.mean(jnp.abs(ratio - 1.0) > cfg["CLIP_EPS_EFF"])
+                    if cfg.get("MASK_INACTIVE_ACTOR_LOSS", False):
+                        act_f = tb_sub.active.astype(jnp.float32)
+                        act_sum = jnp.maximum(jnp.sum(act_f), 1.0)
+                        gae_mean = jnp.sum(gae * act_f) / act_sum
+                        gae_var = jnp.sum(jnp.square(gae - gae_mean) * act_f) / act_sum
+                        gae_norm = (gae - gae_mean) / (jnp.sqrt(gae_var) + 1e-8)
+                        loss_a1 = ratio * gae_norm
+                        loss_a2 = jnp.clip(ratio, 1.0 - cfg["CLIP_EPS_EFF"], 1.0 + cfg["CLIP_EPS_EFF"]) * gae_norm
+                        loss_actor = -jnp.sum(jnp.minimum(loss_a1, loss_a2) * act_f) / act_sum
+                        entropy = jnp.sum(pi.entropy() * act_f) / act_sum
+                        approx_kl = jnp.sum(((ratio - 1.0) - logratio) * act_f) / act_sum
+                        clip_frac = jnp.sum((jnp.abs(ratio - 1.0) > cfg["CLIP_EPS_EFF"]).astype(jnp.float32) * act_f) / act_sum
+                    else:
+                        gae_norm = (gae - gae.mean()) / (gae.std() + 1e-8)
+                        loss_a1 = ratio * gae_norm
+                        loss_a2 = jnp.clip(ratio, 1.0 - cfg["CLIP_EPS_EFF"], 1.0 + cfg["CLIP_EPS_EFF"]) * gae_norm
+                        loss_actor = -jnp.minimum(loss_a1, loss_a2).mean()
+                        entropy = pi.entropy().mean()
+                        approx_kl = ((ratio - 1.0) - logratio).mean()
+                        clip_frac = jnp.mean(jnp.abs(ratio - 1.0) > cfg["CLIP_EPS_EFF"])
                     actor_loss = loss_actor - cfg["ENT_COEF"] * entropy
                     return actor_loss, (loss_actor, entropy, ratio, approx_kl, clip_frac)
 
@@ -651,6 +703,8 @@ def run_mappo_instrumented(
     diag_updates: Sequence[int] | None = None,
     on_update_snapshot: Callable[[int, dict[str, Any], dict[str, Any]], None] | None = None,
     capture_rollout_states: bool = False,
+    initial_carry: tuple[Any, int] | None = None,
+    on_checkpoint_save: Callable[[int, tuple[Any, int]], None] | None = None,
 ) -> dict[str, Any]:
     """Execute identical MAPPO updates while streaming read-only unshuffled snapshots on selected updates."""
     env, cfg, use_avail, actor_net, critic_net, init_state, single_update_step, single_update_lean = (
@@ -660,7 +714,12 @@ def run_mappo_instrumented(
 
     step_lean_jit = jax.jit(single_update_lean)
     step_full_jit = jax.jit(single_update_step)
-    carry = (jax.jit(init_state)(rng_train), 0)
+    if initial_carry is None:
+        carry = (jax.jit(init_state)(rng_train), 0)
+        start_u = 0
+    else:
+        carry = initial_carry
+        start_u = int(initial_carry[1])
 
     context = {
         "env": env,
@@ -670,7 +729,7 @@ def run_mappo_instrumented(
         "critic_network": critic_net,
     }
     history: list[dict[str, float]] = []
-    for u in range(cfg["NUM_UPDATES"]):
+    for u in range(start_u, cfg["NUM_UPDATES"]):
         if u in diag_set and on_update_snapshot is not None:
             carry, full_aux = step_full_jit(carry, None)
             loss_m = full_aux["loss"]
@@ -680,6 +739,8 @@ def run_mappo_instrumented(
             carry, lean_aux = step_lean_jit(carry, None)
             loss_m = lean_aux["loss"]
             ret = lean_aux["returned_episode_returns"]
+        if on_checkpoint_save is not None:
+            on_checkpoint_save(u, carry)
         history.append({
             "update_step": u,
             "mean_returned_episode_return": float(np.mean(np.asarray(ret[-1]))) if ret is not None else float("nan"),
