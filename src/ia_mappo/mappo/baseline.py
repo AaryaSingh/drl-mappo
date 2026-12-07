@@ -65,6 +65,8 @@ def default_mpe_config(**overrides: Any) -> dict[str, Any]:
         "ENV_KWARGS": {},
         "ANNEAL_LR": True,
         "USE_AVAIL_ACTIONS": None,
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": True,
         "SEED": 0,
     }
     cfg.update(copy.deepcopy(overrides))
@@ -143,6 +145,109 @@ class ActorRNN(nn.Module):
         return hidden, pi
 
 
+class ActorMLP(nn.Module):
+    """Feedforward MLP actor matching `ActorRNN` input/output signature."""
+
+    action_dim: int
+    config: Dict[str, Any]
+
+    @nn.compact
+    def __call__(self, hidden: jax.Array, x: tuple[Any, ...]) -> tuple[jax.Array, distrax.Categorical]:
+        if len(x) == 3:
+            obs, _dones, avail_actions = x
+        else:
+            obs, _dones = x
+            avail_actions = None
+
+        h1 = nn.Dense(
+            self.config["FC_DIM_SIZE"],
+            kernel_init=orthogonal(np.sqrt(2)),
+            bias_init=constant(0.0),
+        )(obs)
+        h1 = nn.relu(h1)
+
+        h2 = nn.Dense(
+            self.config["GRU_HIDDEN_DIM"],
+            kernel_init=orthogonal(2),
+            bias_init=constant(0.0),
+        )(h1)
+        h2 = nn.relu(h2)
+        action_logits = nn.Dense(
+            self.action_dim,
+            kernel_init=orthogonal(0.01),
+            bias_init=constant(0.0),
+        )(h2)
+
+        if avail_actions is not None:
+            unavail_actions = 1.0 - avail_actions
+            action_logits = action_logits - (unavail_actions * 1e10)
+
+        pi = distrax.Categorical(logits=action_logits)
+        return hidden, pi
+
+
+class ActorIndependent(nn.Module):
+    """Per-agent independent actor wrapper preserving `(T, num_agents * n_envs, ...)` layout."""
+
+    action_dim: int
+    config: Dict[str, Any]
+    num_agents: int
+    arch: str = "gru"
+
+    @nn.compact
+    def __call__(self, hidden: jax.Array, x: tuple[Any, ...]) -> tuple[jax.Array, distrax.Categorical]:
+        has_avail = len(x) == 3
+        obs, dones = x[0], x[1]
+        avail_actions = x[2] if has_avail else None
+        t_steps, n_actors = obs.shape[0], obs.shape[1]
+        if n_actors % self.num_agents != 0:
+            raise ValueError(f"Expected n_actors ({n_actors}) divisible by num_agents ({self.num_agents})")
+        n_envs = n_actors // self.num_agents
+
+        obs_a = obs.reshape((t_steps, self.num_agents, n_envs, obs.shape[-1]))
+        dones_a = dones.reshape((t_steps, self.num_agents, n_envs))
+        h_a = hidden.reshape((self.num_agents, n_envs, hidden.shape[-1]))
+        avail_a = (
+            avail_actions.reshape((t_steps, self.num_agents, n_envs, avail_actions.shape[-1]))
+            if avail_actions is not None
+            else None
+        )
+
+        sub_cls = ActorRNN if self.arch == "gru" else ActorMLP
+        h_out = []
+        logits_out = []
+        for i in range(self.num_agents):
+            sub_actor = sub_cls(self.action_dim, config=self.config, name=f"agent_{i}")
+            sub_x: tuple[Any, ...] = (
+                (obs_a[:, i], dones_a[:, i], avail_a[:, i])
+                if avail_a is not None
+                else (obs_a[:, i], dones_a[:, i])
+            )
+            hi, pi_i = sub_actor(h_a[i], sub_x)
+            h_out.append(hi)
+            logits_out.append(pi_i.logits)
+
+        h_next = jnp.stack(h_out, axis=0).reshape((n_actors, hidden.shape[-1]))
+        logits = jnp.stack(logits_out, axis=1).reshape((t_steps, n_actors, self.action_dim))
+        return h_next, distrax.Categorical(logits=logits)
+
+
+def build_actor_network(action_dim: int, config: dict[str, Any], num_agents: int) -> nn.Module:
+    """Instantiate configured actor (`gru` or `mlp`, shared or independent)."""
+    arch = str(config.get("ACTOR_ARCH", "gru")).lower()
+    if arch not in {"gru", "mlp"}:
+        raise ValueError(f"Unsupported ACTOR_ARCH '{arch}'; expected 'gru' or 'mlp'")
+    share = bool(config.get("SHARE_ACTOR_PARAMS", True))
+    if share:
+        return ActorRNN(action_dim, config=config) if arch == "gru" else ActorMLP(action_dim, config=config)
+    return ActorIndependent(action_dim, config=config, num_agents=int(num_agents), arch=arch)
+
+
+def count_params(params: Any) -> int:
+    """Return total scalar parameter count in a JAX/Flax parameter pytree."""
+    return int(sum(int(np.prod(x.shape)) for x in jax.tree.leaves(params)))
+
+
 class CriticRNN(nn.Module):
     """Centralized recurrent critic matching upstream JaxMARL `CriticRNN`."""
 
@@ -209,6 +314,7 @@ def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tup
         env = jaxmarl.make(cfg["ENV_NAME"], **env_kwargs)
     else:
         env = raw_env
+    cfg["NUM_AGENTS"] = env.num_agents
     cfg["NUM_ACTORS"] = env.num_agents * cfg["NUM_ENVS"]
     cfg["NUM_UPDATES"] = int(cfg["TOTAL_TIMESTEPS"] // cfg["NUM_STEPS"] // cfg["NUM_ENVS"])
     if cfg["NUM_UPDATES"] < 1:
@@ -249,7 +355,7 @@ def _build_mappo_components(
     action_dim = int(env.action_space(env.agents[0]).n)
     obs_dim = int(env.observation_space(env.agents[0]).shape[0])
     world_dim = env.world_state_size()
-    actor_network = ActorRNN(action_dim, config=cfg)
+    actor_network = build_actor_network(action_dim, cfg, env.num_agents)
     critic_network = CriticRNN(config=cfg)
 
     def linear_schedule(count: jax.Array) -> jax.Array:
@@ -258,18 +364,19 @@ def _build_mappo_components(
 
     def init_state(rng: jax.Array):
         rng, rng_actor, rng_critic, rng_env, rng_loop = jax.random.split(rng, 5)
+        init_batch = cfg["NUM_ENVS"] if bool(cfg.get("SHARE_ACTOR_PARAMS", True)) else cfg["NUM_ACTORS"]
         if use_avail:
             ac_init_x: tuple[Any, ...] = (
-                jnp.zeros((1, cfg["NUM_ENVS"], obs_dim)),
-                jnp.zeros((1, cfg["NUM_ENVS"])),
-                jnp.ones((1, cfg["NUM_ENVS"], action_dim)),
+                jnp.zeros((1, init_batch, obs_dim)),
+                jnp.zeros((1, init_batch)),
+                jnp.ones((1, init_batch, action_dim)),
             )
         else:
             ac_init_x = (
-                jnp.zeros((1, cfg["NUM_ENVS"], obs_dim)),
-                jnp.zeros((1, cfg["NUM_ENVS"])),
+                jnp.zeros((1, init_batch, obs_dim)),
+                jnp.zeros((1, init_batch)),
             )
-        ac_init_h = ScannedRNN.initialize_carry(cfg["NUM_ENVS"], cfg["GRU_HIDDEN_DIM"])
+        ac_init_h = ScannedRNN.initialize_carry(init_batch, cfg["GRU_HIDDEN_DIM"])
         actor_params = actor_network.init(rng_actor, ac_init_h, ac_init_x)
 
         cr_init_x = (
@@ -296,6 +403,7 @@ def _build_mappo_components(
     def single_update_step(update_runner_state, unused):
         runner_state, update_steps = update_runner_state
         old_actor_params = runner_state[0][0].params
+        old_actor_opt_state = runner_state[0][0].opt_state
         old_critic_params = runner_state[0][1].params
         initial_hstates = runner_state[-2]
 
@@ -467,11 +575,11 @@ def _build_mappo_components(
             )
             tstates, l_info = jax.lax.scan(_update_minbatch, tstates, minibatches)
             next_u_state = (tstates, jax.tree.map(lambda x: x.squeeze(), init_hs_exp), tb, adv, tgt, u_rng)
-            # Passively emit epoch actor params without changing update_state
-            return next_u_state, (l_info, tstates[0].params)
+            # Passively emit epoch actor params and opt_state without changing update_state
+            return next_u_state, (l_info, tstates[0].params, tstates[0].opt_state)
 
         update_state0 = (train_states, initial_hstates, traj_batch, advantages, targets, rng)
-        update_state, (epoch_loss_info, epoch_actor_params) = jax.lax.scan(
+        update_state, (epoch_loss_info, epoch_actor_params, epoch_actor_opt_states) = jax.lax.scan(
             _update_epoch, update_state0, None, cfg["UPDATE_EPOCHS"]
         )
         mean_losses = jax.tree.map(lambda x: x.mean(), epoch_loss_info)
@@ -482,6 +590,7 @@ def _build_mappo_components(
             "epoch_clip_frac": jnp.mean(epoch_loss_info["clip_frac"], axis=-1),
             "returned_episode_returns": traj_batch.info.get("returned_episode_returns"),
             "old_actor_params": old_actor_params,
+            "old_actor_opt_state": old_actor_opt_state,
             "old_critic_params": old_critic_params,
             "ac_init_hstate": initial_hstates[0],
             "cr_init_hstate": initial_hstates[1],
@@ -492,6 +601,7 @@ def _build_mappo_components(
             "last_done": last_done,
             "last_cr_hstate": hstates[1],
             "epoch_actor_params": epoch_actor_params,
+            "epoch_actor_opt_states": epoch_actor_opt_states,
             "rollout_env_states": rollout_env_states,
             "rollout_obs": rollout_obs,
             "rollout_ac_hstates": rollout_ac_hstates,

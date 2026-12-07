@@ -1,0 +1,106 @@
+{
+  "seed": 5120,
+  "runs": [
+    {
+      "run_id": "smax_2s3z_gru128_shared",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 128,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "include_wins": true,
+      "max_diag_updates": 10,
+      "max_logo_updates": 2,
+      "logo_groups": 4,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": true,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002
+      }
+    },
+    {
+      "run_id": "smax_2s3z_gru128_ind",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 128,
+      "eval_steps": 128,
+      "require_complete_episodes": true,
+      "include_wins": true,
+      "max_diag_updates": 10,
+      "max_logo_updates": 0,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": false,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002
+      }
+    },
+    {
+      "run_id": "mpe_spread_gru32_env16",
+      "regime": "scaling",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 128,
+      "eval_steps": 36,
+      "require_complete_episodes": true,
+      "max_diag_updates": 8,
+      "max_logo_updates": 1,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": true,
+        "FC_DIM_SIZE": 32,
+        "GRU_HIDDEN_DIM": 32,
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 262144,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002
+      }
+    },
+    {
+      "run_id": "mpe_spread_gru128_env64",
+      "regime": "scaling",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 128,
+      "eval_steps": 36,
+      "require_complete_episodes": true,
+      "max_diag_updates": 8,
+      "max_logo_updates": 1,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": true,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 64,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002
+      }
+    }
+  ]
+}

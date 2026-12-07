@@ -1,0 +1,100 @@
+{
+  "seed": 5100,
+  "runs": [
+    {
+      "run_id": "stage_a_spread_gru64_shared",
+      "regime": "nominal",
+      "seeds": [0],
+      "eval_envs": 32,
+      "eval_steps": 32,
+      "max_diag_updates": 3,
+      "max_logo_updates": 1,
+      "logo_groups": 4,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": true,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 32768,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002
+      }
+    },
+    {
+      "run_id": "stage_a_spread_mlp64_shared",
+      "regime": "nominal",
+      "seeds": [0],
+      "eval_envs": 32,
+      "eval_steps": 32,
+      "max_diag_updates": 3,
+      "max_logo_updates": 1,
+      "logo_groups": 4,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "ACTOR_ARCH": "mlp",
+        "SHARE_ACTOR_PARAMS": true,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 32768,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002
+      }
+    },
+    {
+      "run_id": "stage_a_spread_gru64_ind",
+      "regime": "nominal",
+      "seeds": [0],
+      "eval_envs": 32,
+      "eval_steps": 32,
+      "max_diag_updates": 3,
+      "max_logo_updates": 0,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_spread_v3",
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": false,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 32768,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002
+      }
+    },
+    {
+      "run_id": "stage_a_ref_gru64_stress",
+      "regime": "stress",
+      "seeds": [0],
+      "eval_envs": 32,
+      "eval_steps": 32,
+      "max_diag_updates": 3,
+      "max_logo_updates": 1,
+      "logo_groups": 4,
+      "grad_sketch_proj": 64,
+      "mappo": {
+        "ENV_NAME": "MPE_simple_reference_v3",
+        "ACTOR_ARCH": "gru",
+        "SHARE_ACTOR_PARAMS": true,
+        "FC_DIM_SIZE": 64,
+        "GRU_HIDDEN_DIM": 64,
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 64,
+        "TOTAL_TIMESTEPS": 32768,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.006
+      }
+    }
+  ]
+}
