@@ -46,9 +46,10 @@ Executed locally on CPU (`131,072` interaction budget, width `128`, `202,389` ac
 
 ---
 
-## 4. Reproducible PACE ICE H100 Commands
+## 4. Reproducible PACE ICE GPU Commands
 
-From the repository root after `uv sync --frozen --extra mappo`:
+From the repository root after `uv sync --frozen --extra mappo --extra cuda`:
+*(Note: H100 nodes reside in `--partition=ice-gpu`; for faster turnaround on A100/L40S in `coc-gpu`, override `--partition=coc-gpu --gres=gpu:a100:1` or `--gres=gpu:1`.)*
 
 1. **Single-seed smoke run:**
    ```bash

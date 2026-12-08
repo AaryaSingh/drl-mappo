@@ -28,7 +28,8 @@ export PYTHONUNBUFFERED=1
 
 cd "$REPO_DIR"
 echo "host=$(hostname) job=${SLURM_JOB_ID:-na} config=$CONFIG start=$(date -Is)"
-uv run --frozen --extra mappo python -m ia_mappo.mappo.neural_oc_runner \
+uv run --no-sync python -c 'import jax; devs = jax.devices(); print("jax devices:", devs); assert any(d.platform == "gpu" for d in devs), f"Expected GPU JAX device, got {devs}"'
+uv run --no-sync python -m ia_mappo.mappo.neural_oc_runner \
   --config "$CONFIG" \
   --output-dir "$RUN_DIR"
 echo "done=$(date -Is)"

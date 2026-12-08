@@ -1,7 +1,7 @@
 #!/bin/bash
 # Hanabi Neural MAPPO / IPPO / OC-MAPPO runner on PACE ICE H100 GPUs.
 #
-# Reproducible submission commands (from repo root after `uv sync --frozen --extra mappo`):
+# Reproducible submission commands (from repo root after `uv sync --frozen --extra mappo --extra cuda`):
 #
 # 1. Single-seed smoke training:
 #   RUN_DIR=$HOME/scratch/drl-mappo-runs/hanabi_smoke_$(date +%Y%m%d_%H%M%S)
@@ -30,7 +30,7 @@
 #SBATCH --job-name=hanabi-h100
 #SBATCH --account=coc
 #SBATCH --qos=coc-ice
-#SBATCH --partition=coc-gpu
+#SBATCH --partition=ice-gpu
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
@@ -56,7 +56,8 @@ fi
 
 echo "host=$(hostname) job=${SLURM_JOB_ID:-na} array=${SLURM_ARRAY_TASK_ID:-all} config=$CONFIG start=$(date -Is)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
-uv run --frozen --extra mappo python -m ia_mappo.mappo.hanabi_runner train \
+uv run --no-sync python -c 'import jax; devs = jax.devices(); print("jax devices:", devs); assert any(d.platform == "gpu" for d in devs), f"Expected GPU JAX device, got {devs}"'
+uv run --no-sync python -m ia_mappo.mappo.hanabi_runner train \
   --config "$CONFIG" \
   --output-dir "$RUN_DIR" \
   --resume \

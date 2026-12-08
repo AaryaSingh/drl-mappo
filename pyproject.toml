@@ -17,6 +17,9 @@ mappo = [
     "jaxmarl>=0.2.0; python_version >= '3.11'",
     "optax>=0.2.2; python_version >= '3.11'",
 ]
+cuda = [
+    "jax[cuda12]>=0.4.25; python_version >= '3.11' and sys_platform == 'linux'",
+]
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]
