@@ -29,11 +29,14 @@ def make_hanabi_pair_evaluator(
     gru_dim_0: int,
     gru_dim_1: int,
     n_eval_envs: int,
-    eval_steps: int = 80,
+    eval_steps: int = 128,
+    deterministic: bool = False,
 ):
     """Build a JIT-compiled paired CRN evaluator for two Hanabi policies `(p0, p1)`."""
     if env.num_agents != 2:
         raise ValueError(f"Expected 2-player Hanabi, got num_agents={env.num_agents}")
+    play_lo = int(env.hand_size)
+    play_hi = int(2 * env.hand_size)
 
     @jax.jit
     def _rollout_pair(
@@ -63,11 +66,19 @@ def make_hanabi_pair_evaluator(
 
             c0_next, pi0 = actor_net_0.apply(params_0, c0, (obs0, d0[None, :], av0))
             c1_next, pi1 = actor_net_1.apply(params_1, c1, (obs1, d1[None, :], av1))
-            act0 = pi0.sample(seed=k_a0).squeeze(0)
-            act1 = pi1.sample(seed=k_a1).squeeze(0)
+            if deterministic:
+                act0 = jnp.argmax(pi0.logits, axis=-1).squeeze(0)
+                act1 = jnp.argmax(pi1.logits, axis=-1).squeeze(0)
+            else:
+                act0 = pi0.sample(seed=k_a0).squeeze(0)
+                act1 = pi1.sample(seed=k_a1).squeeze(0)
 
             active0 = jnp.sum(av["agent_0"] > 0.0, axis=-1) > 1
             active1 = jnp.sum(av["agent_1"] > 0.0, axis=-1) > 1
+            # Inspect pre-step life_tokens BEFORE MultiAgentEnv auto-reset on done["__all__"]
+            pre_one_life = jnp.sum(es.env_state.life_tokens, axis=-1) == 1
+            act_active = jnp.where(active0, act0, act1)
+            was_play = (act_active >= play_lo) & (act_active < play_hi)
 
             k_envs = jax.random.split(k_env, n_eval_envs)
             next_obs, next_es, reward, done, _info = jax.vmap(env.step, in_axes=(0, 0, 0))(
@@ -75,9 +86,8 @@ def make_hanabi_pair_evaluator(
             )
             rew_team = 0.5 * (reward["agent_0"] + reward["agent_1"])
             done_env = done["__all__"].astype(jnp.bool_)
-            # Note: out_of_lives is inside next_es.env_state (before LogWrapper auto-reset,
-            # or check life_tokens == 0; LogWrapper resets env_state on done, so check reward/state).
-            out_lives = next_es.env_state.out_of_lives.astype(jnp.bool_)
+            # Exact bomb detection: 1 life left pre-step, acting player played, failed (rew <= 0), terminal
+            bombed_step = done_env & pre_one_life & was_play & (rew_team <= 0.0)
 
             return (
                 next_es,
@@ -86,7 +96,7 @@ def make_hanabi_pair_evaluator(
                 done["agent_1"].astype(jnp.bool_),
                 c0_next,
                 c1_next,
-            ), (rew_team, done_env, out_lives, act0, act1, active0, active1)
+            ), (rew_team, done_env, bombed_step, act0, act1, active0, active1)
 
         act_keys = jax.random.split(act_seed, eval_steps)
         step_keys = jax.random.split(env_step_seed, eval_steps)
@@ -98,6 +108,67 @@ def make_hanabi_pair_evaluator(
         return outs  # (rew_te, done_te, out_lives_te, act0_te, act1_te, active0_te, active1_te)
 
     return _rollout_pair
+
+
+def make_hanabi_selfplay_evaluator(
+    env: Any,
+    actor_net: Any,
+    gru_dim: int,
+    n_eval_envs: int,
+    eval_steps: int = 128,
+    deterministic: bool = False,
+):
+    """Build a JIT-compiled N-player Hanabi self-play evaluator supporting 2..5 players."""
+    n_ag = int(env.num_agents)
+    n_actors = n_ag * n_eval_envs
+    play_lo = int(env.hand_size)
+    play_hi = int(2 * env.hand_size)
+    hint_lo = int(2 * env.hand_size)
+    hint_hi = int(hint_lo + env.num_colors * (n_ag - 1))
+
+    @jax.jit
+    def _rollout(actor_params: Any, reset_key: jax.Array, env_step_seed: jax.Array, act_seed: jax.Array):
+        reset_keys = jax.random.split(reset_key, n_eval_envs)
+        obsv, env_state = jax.vmap(env.reset, in_axes=(0,))(reset_keys)
+        h0 = ScannedRNN.initialize_carry(n_actors, int(gru_dim))
+        last_done = jnp.zeros((n_actors,), dtype=bool)
+
+        def _step(carry, keys_step):
+            es, last_obs, ld, h = carry
+            ka, ke = keys_step
+            av = jax.vmap(env.get_avail_actions)(es.env_state)
+            obs_b = jnp.stack([last_obs[a] for a in env.agents]).reshape((n_actors, -1))
+            av_b = jnp.stack([av[a] for a in env.agents]).reshape((n_actors, -1))
+            h_next, pi = actor_net.apply(actor_params, h, (obs_b[None], ld[None], av_b[None]))
+            act_b = jnp.argmax(pi.logits, axis=-1).squeeze(0) if deterministic else pi.sample(seed=ka).squeeze(0)
+            active_b = jnp.sum(av_b > 0.0, axis=-1) > 1
+            env_act = {a: act_b.reshape((n_ag, n_eval_envs))[i] for i, a in enumerate(env.agents)}
+
+            pre_one_life = jnp.sum(es.env_state.life_tokens, axis=-1) == 1
+            act_ne = act_b.reshape((n_ag, n_eval_envs))
+            active_ne = active_b.reshape((n_ag, n_eval_envs))
+            active_act_e = jnp.sum(jnp.where(active_ne, act_ne, 0), axis=0)
+            was_play = (active_act_e >= play_lo) & (active_act_e < play_hi)
+
+            k_envs = jax.random.split(ke, n_eval_envs)
+            next_obs, next_es, reward, done, _ = jax.vmap(env.step, in_axes=(0, 0, 0))(k_envs, es, env_act)
+            rew_team = jnp.mean(jnp.stack([reward[a] for a in env.agents], axis=-1), axis=-1)
+            done_env = done["__all__"].astype(jnp.bool_)
+            bombed = done_env & pre_one_life & was_play & (rew_team <= 0.0)
+            done_b = jnp.stack([done[a] for a in env.agents]).reshape((n_actors,)).astype(jnp.bool_)
+
+            is_disc = jnp.any(active_ne & (act_ne < play_lo), axis=0)
+            is_play = jnp.any(active_ne & (act_ne >= play_lo) & (act_ne < play_hi), axis=0)
+            is_hc = jnp.any(active_ne & (act_ne >= hint_lo) & (act_ne < hint_hi), axis=0)
+            is_hr = jnp.any(active_ne & (act_ne >= hint_hi) & (act_ne < int(env.num_moves - 1)), axis=0)
+            return (next_es, next_obs, done_b, h_next), (rew_team, done_env, bombed, is_disc, is_play, is_hc, is_hr)
+
+        aks = jax.random.split(act_seed, eval_steps)
+        eks = jax.random.split(env_step_seed, eval_steps)
+        _, outs = jax.lax.scan(_step, (env_state, obsv, last_done, h0), (aks, eks))
+        return outs
+
+    return _rollout
 
 
 def summarize_hanabi_rollout(
@@ -134,7 +205,7 @@ def summarize_hanabi_rollout(
         ep_scores[e] = float(np.sum(r_slice))
         ep_disc[e] = float(np.sum(r_slice * np.power(gamma, np.arange(end_t + 1, dtype=np.float64))))
         ep_lens[e] = float(end_t + 1)
-        ep_bombed[e] = float(bool(out_lives_te[end_t, e]) or (ep_scores[e] <= 0.0 and end_t + 1 < 55))
+        ep_bombed[e] = float(bool(out_lives_te[end_t, e]))
 
         for t in range(end_t + 1):
             for act_t, active_t in ((act0_te[t, e], active0_te[t, e]), (act1_te[t, e], active1_te[t, e])):

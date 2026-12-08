@@ -93,18 +93,34 @@ class SMAXWorldStateWrapper(JaxMARLWrapper):
 class HanabiWorldStateWrapper(JaxMARLWrapper):
     """Centralized-critic world_state + legal-action masking wrapper for JaxMARL Hanabi.
 
-    Concatenates all agents' observations into `obs['world_state']` (with optional agent-ID
-    one-hot) for the centralized critic without modifying individual actor observations `obs[a]`.
+    Supports two centralized critic representations without leaking private cards to actors:
+    - `concat_obs`: concatenates all agents' observations + optional agent-ID one-hot.
+    - `agent_specific`: Yu et al. (2022) MAPPO AS(s) style `obs[a] + all_hands_flat + agent_id`.
     """
 
-    def __init__(self, env: MultiAgentEnv, obs_with_agent_id: bool = True) -> None:
+    def __init__(
+        self,
+        env: MultiAgentEnv,
+        obs_with_agent_id: bool = True,
+        critic_state_mode: str = "concat_obs",
+    ) -> None:
         super().__init__(env)
         self.obs_with_agent_id = bool(obs_with_agent_id)
-        obs_sum = 0
+        self.critic_state_mode = str(critic_state_mode)
+        if self.critic_state_mode not in {"concat_obs", "agent_specific"}:
+            raise ValueError(f"Unsupported critic_state_mode '{self.critic_state_mode}'")
+
+        obs_dims = []
         for a in self._env.agents:
             sp_shape = self._env.observation_space(a).shape
-            obs_sum += int(sp_shape[-1]) if isinstance(sp_shape, tuple) else int(sp_shape)
-        self._world_state_size = obs_sum + (self._env.num_agents if self.obs_with_agent_id else 0)
+            obs_dims.append(int(sp_shape[-1]) if isinstance(sp_shape, tuple) else int(sp_shape))
+        self._single_obs_dim = obs_dims[0]
+        if self.critic_state_mode == "concat_obs":
+            base_dim = sum(obs_dims)
+        else:
+            hands_dim = int(self._env.num_agents * self._env.hand_size * self._env.num_colors * self._env.num_ranks)
+            base_dim = self._single_obs_dim + hands_dim
+        self._world_state_size = base_dim + (self._env.num_agents if self.obs_with_agent_id else 0)
 
     def get_avail_actions(self, state: Any) -> dict[str, jax.Array]:
         return self._env.get_legal_moves(state)
@@ -112,19 +128,25 @@ class HanabiWorldStateWrapper(JaxMARLWrapper):
     @partial(jax.jit, static_argnums=0)
     def reset(self, key: PRNGKeyArray) -> Tuple[dict[str, Any], Any]:
         obs, env_state = self._env.reset(key)
-        obs["world_state"] = self.world_state(obs)
+        obs["world_state"] = self.world_state(obs, env_state)
         return obs, env_state
 
     @partial(jax.jit, static_argnums=0)
     def step(self, key: PRNGKeyArray, state: Any, action: Any) -> Tuple[dict[str, Any], Any, Any, Any, Any]:
         obs, env_state, reward, done, info = self._env.step(key, state, action)
-        obs["world_state"] = self.world_state(obs)
+        obs["world_state"] = self.world_state(obs, env_state)
         return obs, env_state, reward, done, info
 
     @partial(jax.jit, static_argnums=0)
-    def world_state(self, obs: dict[str, Any]) -> jax.Array:
-        all_obs = jnp.concatenate([obs[a] for a in self._env.agents], axis=-1)
-        ws = jnp.expand_dims(all_obs, axis=0).repeat(self._env.num_agents, axis=0)
+    def world_state(self, obs: dict[str, Any], env_state: Any = None) -> jax.Array:
+        if self.critic_state_mode == "concat_obs":
+            all_obs = jnp.concatenate([obs[a] for a in self._env.agents], axis=-1)
+            ws = jnp.expand_dims(all_obs, axis=0).repeat(self._env.num_agents, axis=0)
+        else:
+            agent_obs = jnp.stack([obs[a] for a in self._env.agents], axis=0)
+            hands_flat = env_state.player_hands.astype(agent_obs.dtype).reshape((-1,))
+            hands_rep = jnp.expand_dims(hands_flat, axis=0).repeat(self._env.num_agents, axis=0)
+            ws = jnp.concatenate((agent_obs, hands_rep), axis=1)
         if not self.obs_with_agent_id:
             return ws
         one_hot = jnp.eye(self._env.num_agents, dtype=ws.dtype)

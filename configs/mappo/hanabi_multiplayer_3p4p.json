@@ -1,0 +1,73 @@
+{
+  "seed": 7400,
+  "runs": [
+    {
+      "run_id": "hanabi_3p_mappo",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "multiplayer_3p",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "final_eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 8,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_KWARGS": {"num_agents": 3},
+        "CRITIC_STATE_MODE": "agent_specific",
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 3,
+        "OPTIMIZER_MODE": "standard"
+      }
+    },
+    {
+      "run_id": "hanabi_3p_ippo",
+      "baseline_preset": "ippo",
+      "regime": "multiplayer_3p",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "final_eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 8,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_KWARGS": {"num_agents": 3},
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 3,
+        "OPTIMIZER_MODE": "standard"
+      }
+    },
+    {
+      "run_id": "hanabi_4p_mappo",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "multiplayer_4p",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "final_eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 8,
+      "checkpoint_every": 50,
+      "mappo": {
+        "ENV_KWARGS": {"num_agents": 4},
+        "CRITIC_STATE_MODE": "agent_specific",
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "standard"
+      }
+    }
+  ]
+}

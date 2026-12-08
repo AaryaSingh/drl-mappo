@@ -69,6 +69,13 @@ def default_mpe_config(**overrides: Any) -> dict[str, Any]:
         "MASK_INACTIVE_ACTOR_LOSS": False,
         "ACTOR_ARCH": "gru",
         "SHARE_ACTOR_PARAMS": True,
+        "CRITIC_TYPE": "centralized",
+        "CRITIC_STATE_MODE": "concat_obs",
+        "OPTIMIZER_MODE": "standard",
+        "KL_LIMIT": 0.05,
+        "OC_ESTIMATOR": "sgd_trace_heuristic",
+        "OC_COEF": 1.0,
+        "VAL_ENVS": 0,
         "SEED": 0,
     }
     cfg.update(copy.deepcopy(overrides))
@@ -76,7 +83,7 @@ def default_mpe_config(**overrides: Any) -> dict[str, Any]:
 
 
 def default_hanabi_config(**overrides: Any) -> dict[str, Any]:
-    """Return Hanabi recurrent MAPPO baseline config (upstream Hanabi PPO reference + width 128)."""
+    """Return JaxMARL-style Hanabi recurrent MAPPO baseline config (width 128)."""
     cfg: dict[str, Any] = {
         "LR": 5e-4,
         "NUM_ENVS": 128,
@@ -101,10 +108,36 @@ def default_hanabi_config(**overrides: Any) -> dict[str, Any]:
         "MASK_INACTIVE_ACTOR_LOSS": True,
         "ACTOR_ARCH": "gru",
         "SHARE_ACTOR_PARAMS": True,
+        "CRITIC_TYPE": "centralized",
+        "CRITIC_STATE_MODE": "concat_obs",
+        "OPTIMIZER_MODE": "standard",
+        "KL_LIMIT": 0.05,
+        "OC_ESTIMATOR": "sgd_trace_heuristic",
+        "OC_COEF": 1.0,
+        "VAL_ENVS": 0,
         "SEED": 0,
     }
     cfg.update(copy.deepcopy(overrides))
     return cfg
+
+
+def default_hanabi_original_mappo_config(**overrides: Any) -> dict[str, Any]:
+    """Return original-paper-style (Yu et al., 2022) recurrent MAPPO Hanabi config."""
+    merged: dict[str, Any] = {
+        "LR": 7e-4,
+        "UPDATE_EPOCHS": 15,
+        "NUM_MINIBATCHES": 1,
+        "CRITIC_STATE_MODE": "agent_specific",
+    }
+    merged.update(overrides)
+    return default_hanabi_config(**merged)
+
+
+def default_hanabi_ippo_config(**overrides: Any) -> dict[str, Any]:
+    """Return recurrent IPPO Hanabi baseline config (decentralized critic on local obs)."""
+    merged: dict[str, Any] = {"CRITIC_TYPE": "decentralized"}
+    merged.update(overrides)
+    return default_hanabi_config(**merged)
 
 
 class ScannedRNN(nn.Module):
@@ -350,10 +383,20 @@ def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tup
         env = raw_env
     cfg["NUM_AGENTS"] = env.num_agents
     cfg["NUM_ACTORS"] = env.num_agents * cfg["NUM_ENVS"]
-    cfg["NUM_UPDATES"] = int(cfg["TOTAL_TIMESTEPS"] // cfg["NUM_STEPS"] // cfg["NUM_ENVS"])
+    opt_mode = str(cfg.get("OPTIMIZER_MODE", "standard"))
+    if opt_mode not in {"standard", "kl_early_stop", "heldout_g1", "oc_mappo"}:
+        raise ValueError(f"Unsupported OPTIMIZER_MODE '{opt_mode}'")
+    val_envs = (
+        int(cfg.get("VAL_ENVS", 0)) or max(4, int(cfg["NUM_ENVS"]) // 4)
+        if opt_mode == "heldout_g1"
+        else 0
+    )
+    cfg["VAL_ENVS"] = val_envs
+    cfg["ENV_STEPS_PER_UPDATE"] = int(cfg["NUM_STEPS"]) * (int(cfg["NUM_ENVS"]) + val_envs)
+    cfg["NUM_UPDATES"] = int(cfg["TOTAL_TIMESTEPS"] // cfg["ENV_STEPS_PER_UPDATE"])
     if cfg["NUM_UPDATES"] < 1:
         raise ValueError(
-            f"TOTAL_TIMESTEPS ({cfg['TOTAL_TIMESTEPS']}) < NUM_STEPS * NUM_ENVS ({cfg['NUM_STEPS'] * cfg['NUM_ENVS']})"
+            f"TOTAL_TIMESTEPS ({cfg['TOTAL_TIMESTEPS']}) < ENV_STEPS_PER_UPDATE ({cfg['ENV_STEPS_PER_UPDATE']})"
         )
     if (cfg["NUM_ACTORS"] * cfg["NUM_STEPS"]) % cfg["NUM_MINIBATCHES"] != 0:
         raise ValueError("NUM_ACTORS must be divisible by NUM_MINIBATCHES for recurrent actor batch splitting")
@@ -375,7 +418,11 @@ def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tup
         env = SMAXWorldStateWrapper(env, obs_with_agent_id=cfg.get("OBS_WITH_AGENT_ID", True))
         env = SMAXLogWrapper(env)
     elif is_hanabi:
-        env = HanabiWorldStateWrapper(env, obs_with_agent_id=cfg.get("OBS_WITH_AGENT_ID", True))
+        env = HanabiWorldStateWrapper(
+            env,
+            obs_with_agent_id=cfg.get("OBS_WITH_AGENT_ID", True),
+            critic_state_mode=str(cfg.get("CRITIC_STATE_MODE", "concat_obs")),
+        )
         env = LogWrapper(env)
     else:
         env = WorldStateWrapper(env)
@@ -394,6 +441,8 @@ def _build_mappo_components(
     _obs_shape = env.observation_space(env.agents[0]).shape
     obs_dim = int(_obs_shape[0]) if isinstance(_obs_shape, tuple) else int(_obs_shape)
     world_dim = env.world_state_size()
+    critic_is_central = str(cfg.get("CRITIC_TYPE", "centralized")) == "centralized"
+    critic_obs_dim = world_dim if critic_is_central else obs_dim
     actor_network = build_actor_network(action_dim, cfg, env.num_agents)
     critic_network = CriticRNN(config=cfg)
 
@@ -419,7 +468,7 @@ def _build_mappo_components(
         actor_params = actor_network.init(rng_actor, ac_init_h, ac_init_x)
 
         cr_init_x = (
-            jnp.zeros((1, cfg["NUM_ENVS"], world_dim)),
+            jnp.zeros((1, cfg["NUM_ENVS"], critic_obs_dim)),
             jnp.zeros((1, cfg["NUM_ENVS"])),
         )
         cr_init_h = ScannedRNN.initialize_carry(cfg["NUM_ENVS"], cfg["GRU_HIDDEN_DIM"])
@@ -443,6 +492,7 @@ def _build_mappo_components(
         runner_state, update_steps = update_runner_state
         old_actor_params = runner_state[0][0].params
         old_actor_opt_state = runner_state[0][0].opt_state
+        old_actor_step = runner_state[0][0].step
         old_critic_params = runner_state[0][1].params
         initial_hstates = runner_state[-2]
 
@@ -475,7 +525,11 @@ def _build_mappo_components(
             env_act = unbatchify(action, env.agents, cfg["NUM_ENVS"], env.num_agents)
             env_act = {k: v.squeeze() for k, v in env_act.items()}
 
-            world_state = last_obs["world_state"].swapaxes(0, 1).reshape((cfg["NUM_ACTORS"], -1))
+            world_state = (
+                last_obs["world_state"].swapaxes(0, 1).reshape((cfg["NUM_ACTORS"], -1))
+                if critic_is_central
+                else obs_batch
+            )
             cr_in = (world_state[None, :], last_done[np.newaxis, :])
             cr_hstate, value = critic_network.apply(train_states[1].params, hstates[1], cr_in)
 
@@ -519,7 +573,11 @@ def _build_mappo_components(
             rollout_ac_hstates = None
 
         train_states, env_state, last_obs, last_done, hstates, rng = runner_state
-        last_ws = last_obs["world_state"].swapaxes(0, 1).reshape((cfg["NUM_ACTORS"], -1))
+        last_ws = (
+            last_obs["world_state"].swapaxes(0, 1).reshape((cfg["NUM_ACTORS"], -1))
+            if critic_is_central
+            else batchify(last_obs, env.agents, cfg["NUM_ACTORS"])
+        )
         _, last_val = critic_network.apply(
             train_states[1].params, hstates[1], (last_ws[None, :], last_done[np.newaxis, :])
         )
@@ -627,15 +685,246 @@ def _build_mappo_components(
             )
             tstates, l_info = jax.lax.scan(_update_minbatch, tstates, minibatches)
             next_u_state = (tstates, jax.tree.map(lambda x: x.squeeze(), init_hs_exp), tb, adv, tgt, u_rng)
-            # Passively emit epoch actor params and opt_state without changing update_state
-            return next_u_state, (l_info, tstates[0].params, tstates[0].opt_state)
+            # Passively emit epoch actor params, opt_state, and step without changing update_state
+            return next_u_state, (l_info, tstates[0].params, tstates[0].opt_state, tstates[0].step)
 
         update_state0 = (train_states, initial_hstates, traj_batch, advantages, targets, rng)
-        update_state, (epoch_loss_info, epoch_actor_params, epoch_actor_opt_states) = jax.lax.scan(
+        update_state, (epoch_loss_info, epoch_actor_params, epoch_actor_opt_states, epoch_actor_steps) = jax.lax.scan(
             _update_epoch, update_state0, None, cfg["UPDATE_EPOCHS"]
         )
         mean_losses = jax.tree.map(lambda x: x.mean(), epoch_loss_info)
-        next_runner_state = (update_state[0], env_state, last_obs, last_done, hstates, update_state[-1])
+
+        opt_mode = str(cfg.get("OPTIMIZER_MODE", "standard"))
+        if opt_mode == "standard":
+            sel_actor_ts = update_state[0][0]
+            mean_losses["selected_epoch"] = jnp.asarray(cfg["UPDATE_EPOCHS"], dtype=jnp.float32)
+            mean_losses["selected_train_gain"] = jnp.asarray(0.0, dtype=jnp.float32)
+            mean_losses["selected_est_optimism"] = jnp.asarray(0.0, dtype=jnp.float32)
+            mean_losses["selected_score"] = jnp.asarray(0.0, dtype=jnp.float32)
+            mean_losses["selected_kl"] = jnp.asarray(0.0, dtype=jnp.float32)
+            mean_losses["grad_noise_trace"] = jnp.asarray(0.0, dtype=jnp.float32)
+            post_rng = update_state[-1]
+        else:
+            all_actor_params = jax.tree.map(
+                lambda o, e: jnp.concatenate([o[None], e], axis=0), old_actor_params, epoch_actor_params
+            )
+            all_actor_opt_states = jax.tree.map(
+                lambda o, e: jnp.concatenate([o[None], e], axis=0), old_actor_opt_state, epoch_actor_opt_states
+            )
+            all_actor_steps = jnp.concatenate([old_actor_step[None], epoch_actor_steps], axis=0)
+
+            def _masked_stats(a_arr: jax.Array, active_arr: jax.Array):
+                if cfg.get("MASK_INACTIVE_ACTOR_LOSS", False):
+                    af = active_arr.astype(jnp.float32)
+                    asum = jnp.maximum(jnp.sum(af), 1.0)
+                    am = jnp.sum(a_arr * af) / asum
+                    av = jnp.sum(jnp.square(a_arr - am) * af) / asum
+                    return am, jnp.sqrt(av) + 1e-8
+                return jnp.mean(a_arr), jnp.std(a_arr) + 1e-8
+
+            tr_adv_mean, tr_adv_std = _masked_stats(advantages, traj_batch.active)
+            tr_adv_norm = (advantages - tr_adv_mean) / tr_adv_std
+            tr_ac_in_old: tuple[Any, ...] = (
+                (traj_batch.obs, traj_batch.done, traj_batch.avail_actions)
+                if use_avail
+                else (traj_batch.obs, traj_batch.done)
+            )
+            _, tr_old_pi = actor_network.apply(old_actor_params, initial_hstates[0], tr_ac_in_old)
+            tr_old_logits = jax.lax.stop_gradient(tr_old_pi.logits)
+
+            def _eval_cand_on_batch(c_params, tb_b: Transition, ih_b: jax.Array, adv_n: jax.Array, old_l: jax.Array):
+                ac_in_b: tuple[Any, ...] = (
+                    (tb_b.obs, tb_b.done, tb_b.avail_actions) if use_avail else (tb_b.obs, tb_b.done)
+                )
+                _, c_pi = actor_network.apply(c_params, ih_b, ac_in_b)
+                logp = c_pi.log_prob(tb_b.action)
+                ratio = jnp.exp(jnp.clip(logp - tb_b.log_prob, -20.0, 20.0))
+                p_log = jax.nn.log_softmax(old_l, axis=-1)
+                q_log = jax.nn.log_softmax(c_pi.logits, axis=-1)
+                kl_step = jnp.sum(jnp.exp(p_log) * (p_log - q_log), axis=-1)
+                if cfg.get("MASK_INACTIVE_ACTOR_LOSS", False):
+                    af = tb_b.active.astype(jnp.float32)
+                    asum = jnp.maximum(jnp.sum(af), 1.0)
+                    gain = jnp.sum(((ratio - 1.0) * adv_n) * af) / asum
+                    kl = jnp.sum(kl_step * af) / asum
+                else:
+                    gain = jnp.mean((ratio - 1.0) * adv_n)
+                    kl = jnp.mean(kl_step)
+                return gain, kl
+
+            train_gains, train_kls = jax.vmap(
+                lambda p: _eval_cand_on_batch(p, traj_batch, initial_hstates[0], tr_adv_norm, tr_old_logits)
+            )(all_actor_params)
+            train_gains = train_gains.at[0].set(0.0)
+            train_kls = train_kls.at[0].set(0.0)
+
+            post_rng = update_state[-1]
+            grad_trace = jnp.asarray(0.0, dtype=jnp.float32)
+            if opt_mode == "kl_early_stop":
+                est_opt = jnp.zeros_like(train_gains)
+                scores = train_gains
+            elif opt_mode == "heldout_g1":
+                val_envs = int(cfg["VAL_ENVS"])
+                val_actors = env.num_agents * val_envs
+                post_rng, rng_val_reset, rng_val_roll = jax.random.split(post_rng, 3)
+                v_obs0, v_es0 = jax.vmap(env.reset, in_axes=(0,))(jax.random.split(rng_val_reset, val_envs))
+                v_ac_h0 = ScannedRNN.initialize_carry(val_actors, cfg["GRU_HIDDEN_DIM"])
+                v_cr_h0 = ScannedRNN.initialize_carry(val_actors, cfg["GRU_HIDDEN_DIM"])
+                v_done0 = jnp.zeros((val_actors,), dtype=bool)
+
+                def _val_step(vr_state, _unused):
+                    ves, vlo, vld, (vah, vch), vrng = vr_state
+                    vrng, vka, vks = jax.random.split(vrng, 3)
+                    v_ob_b = batchify(vlo, env.agents, val_actors)
+                    if use_avail and hasattr(env, "get_avail_actions"):
+                        vav = jax.lax.stop_gradient(
+                            batchify(jax.vmap(env.get_avail_actions)(ves.env_state), env.agents, val_actors)
+                        )
+                        vac_in: tuple[Any, ...] = (v_ob_b[None], vld[None], vav[None])
+                    else:
+                        vav = jnp.ones((val_actors, action_dim), dtype=jnp.float32)
+                        vac_in = (v_ob_b[None], vld[None])
+                    vah_n, vpi = actor_network.apply(old_actor_params, vah, vac_in)
+                    vact = vpi.sample(seed=vka)
+                    vlp = vpi.log_prob(vact)
+                    venv_act = {k: v.squeeze() for k, v in unbatchify(vact, env.agents, val_envs, env.num_agents).items()}
+                    v_ws = (
+                        vlo["world_state"].swapaxes(0, 1).reshape((val_actors, -1))
+                        if critic_is_central
+                        else v_ob_b
+                    )
+                    vch_n, vval = critic_network.apply(old_critic_params, vch, (v_ws[None], vld[None]))
+                    vn_obs, vn_es, vrew, vdone, vinfo = jax.vmap(env.step, in_axes=(0, 0, 0))(
+                        jax.random.split(vks, val_envs), ves, venv_act
+                    )
+                    vdone_b = batchify(vdone, env.agents, val_actors).squeeze()
+                    vact_b = (
+                        (jnp.sum(vav > 0.0, axis=-1) > 1)
+                        if use_avail
+                        else jnp.ones((val_actors,), dtype=bool)
+                    )
+                    vtr = Transition(
+                        global_done=jnp.tile(vdone["__all__"], env.num_agents),
+                        done=vld,
+                        action=vact.squeeze(),
+                        value=vval.squeeze(),
+                        reward=batchify(vrew, env.agents, val_actors).squeeze(),
+                        log_prob=vlp.squeeze(),
+                        obs=v_ob_b,
+                        world_state=v_ws,
+                        avail_actions=vav,
+                        active=vact_b,
+                        info=jax.tree.map(lambda x: x.reshape((val_actors,)), vinfo),
+                    )
+                    return (vn_es, vn_obs, vdone_b, (vah_n, vch_n), vrng), vtr
+
+                v_fin, v_tb = jax.lax.scan(
+                    _val_step, (v_es0, v_obs0, v_done0, (v_ac_h0, v_cr_h0), rng_val_roll), None, cfg["NUM_STEPS"]
+                )
+                v_lws = (
+                    v_fin[1]["world_state"].swapaxes(0, 1).reshape((val_actors, -1))
+                    if critic_is_central
+                    else batchify(v_fin[1], env.agents, val_actors)
+                )
+                _, v_lval = critic_network.apply(old_critic_params, v_fin[3][1], (v_lws[None], v_fin[2][None]))
+                v_adv, _ = _calculate_gae(v_tb, v_lval.squeeze())
+                v_adv_norm = (v_adv - tr_adv_mean) / tr_adv_std
+                ho_gains, _ = jax.vmap(
+                    lambda p: _eval_cand_on_batch(p, v_tb, v_ac_h0, v_adv_norm, v_tb.obs[..., :action_dim] * 0.0)
+                )(all_actor_params)
+                ho_gains = ho_gains.at[0].set(0.0)
+                est_opt = jnp.zeros_like(ho_gains)
+                scores = ho_gains
+            else:
+                # oc_mappo: matrix-free cluster gradient trace on GPU via vmap(grad) (heuristic multi-epoch)
+                n_ev = int(cfg["NUM_ENVS"])
+                n_ag = int(env.num_agents)
+                t_steps = int(cfg["NUM_STEPS"])
+                obs_e = jnp.swapaxes(traj_batch.obs.reshape((t_steps, n_ag, n_ev, -1)), 0, 2).swapaxes(1, 2)
+                done_e = jnp.swapaxes(traj_batch.done.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                act_e = jnp.swapaxes(traj_batch.action.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                logp_e = jnp.swapaxes(traj_batch.log_prob.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                av_e = jnp.swapaxes(traj_batch.avail_actions.reshape((t_steps, n_ag, n_ev, -1)), 0, 2).swapaxes(1, 2)
+                af_e = jnp.swapaxes(traj_batch.active.astype(jnp.float32).reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                adv_e = jnp.swapaxes(tr_adv_norm.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                ih_e = jnp.swapaxes(initial_hstates[0].reshape((n_ag, n_ev, -1)), 0, 1)
+
+                def _env_grad_tree(o_tna, d_tna, a_tna, lp_tna, av_tna, af_tna, adv_tna, h0_na):
+                    def _surr(params):
+                        ac_in = (o_tna, d_tna, av_tna) if use_avail else (o_tna, d_tna)
+                        _, pi = actor_network.apply(params, h0_na, ac_in)
+                        ratio = jnp.exp(pi.log_prob(a_tna) - lp_tna)
+                        if cfg.get("MASK_INACTIVE_ACTOR_LOSS", False):
+                            return jnp.sum(((ratio - 1.0) * adv_tna) * af_tna) / jnp.maximum(jnp.sum(af_tna), 1.0)
+                        return jnp.mean((ratio - 1.0) * adv_tna)
+
+                    return jax.grad(_surr)(old_actor_params)
+
+                cluster_grad_trees = jax.vmap(_env_grad_tree)(obs_e, done_e, act_e, logp_e, av_e, af_e, adv_e, ih_e)
+
+                p_diag_tree = None
+                if str(cfg.get("OC_ESTIMATOR", "sgd_trace_heuristic")) == "adam_precond_heuristic":
+                    adam_node = None
+
+                    def _find_adam(node):
+                        nonlocal adam_node
+                        if adam_node is not None:
+                            return
+                        if hasattr(node, "nu") and hasattr(node, "count"):
+                            adam_node = node
+                            return
+                        if isinstance(node, (tuple, list)):
+                            for it in node:
+                                _find_adam(it)
+
+                    _find_adam(old_actor_opt_state)
+                    if adam_node is not None:
+                        c_safe = jnp.maximum(adam_node.count.astype(jnp.float32), 1.0)
+                        has_m = (adam_node.count > 0).astype(jnp.float32)
+
+                        def _leaf_p(nu_l):
+                            v_hat = jnp.maximum(nu_l / (1.0 - jnp.power(0.999, c_safe)), 0.0)
+                            p_adam = 1.0 / (jnp.sqrt(v_hat) + 1e-5)
+                            return has_m * p_adam + (1.0 - has_m) * jnp.ones_like(nu_l)
+
+                        p_diag_tree = jax.tree.map(_leaf_p, adam_node.nu)
+
+                def _leaf_var_sum(g_ed, p_l=None):
+                    centered = g_ed - jnp.mean(g_ed, axis=0, keepdims=True)
+                    sq = centered * centered
+                    if p_l is not None:
+                        sq = sq * p_l[None]
+                    return jnp.sum(sq) / float(max(n_ev - 1, 1))
+
+                if p_diag_tree is not None:
+                    leaf_traces = jax.tree.leaves(jax.tree.map(_leaf_var_sum, cluster_grad_trees, p_diag_tree))
+                else:
+                    leaf_traces = jax.tree.leaves(jax.tree.map(lambda g: _leaf_var_sum(g), cluster_grad_trees))
+                grad_trace = jnp.sum(jnp.stack(leaf_traces))
+                eta_curr = linear_schedule(old_actor_step) if cfg.get("ANNEAL_LR", True) else jnp.asarray(cfg["LR"], dtype=jnp.float32)
+                ep_grid = jnp.arange(cfg["UPDATE_EPOCHS"] + 1, dtype=jnp.float32)
+                est_opt = float(cfg.get("OC_COEF", 1.0)) * ep_grid * eta_curr * grad_trace / float(n_ev)
+                est_opt = est_opt.at[0].set(0.0)
+                scores = train_gains - est_opt
+
+            admissible = (train_kls <= float(cfg.get("KL_LIMIT", 0.05))) | (
+                jnp.arange(cfg["UPDATE_EPOCHS"] + 1) == 0
+            )
+            best_k = jnp.argmax(jnp.where(admissible, scores, -1e9))
+            sel_params = jax.tree.map(lambda x: x[best_k], all_actor_params)
+            sel_opt = jax.tree.map(lambda x: x[best_k], all_actor_opt_states)
+            sel_step = all_actor_steps[best_k]
+            sel_actor_ts = update_state[0][0].replace(params=sel_params, opt_state=sel_opt, step=sel_step)
+
+            mean_losses["selected_epoch"] = best_k.astype(jnp.float32)
+            mean_losses["selected_train_gain"] = train_gains[best_k]
+            mean_losses["selected_est_optimism"] = est_opt[best_k]
+            mean_losses["selected_score"] = scores[best_k]
+            mean_losses["selected_kl"] = train_kls[best_k]
+            mean_losses["grad_noise_trace"] = grad_trace
+
+        next_tstates = (sel_actor_ts, update_state[0][1])
+        next_runner_state = (next_tstates, env_state, last_obs, last_done, hstates, post_rng)
 
         aux_diag = {
             "loss": mean_losses,
@@ -650,6 +939,7 @@ def _build_mappo_components(
             "advantages": advantages,
             "targets": targets,
             "last_obs_world_state": last_obs["world_state"],
+            "last_critic_input": last_ws,
             "last_done": last_done,
             "last_cr_hstate": hstates[1],
             "epoch_actor_params": epoch_actor_params,
@@ -712,6 +1002,9 @@ def run_mappo_instrumented(
     )
     diag_set = set(range(cfg["NUM_UPDATES"])) if diag_updates is None else set(int(u) for u in diag_updates)
 
+    import time as _time
+
+    t_init0 = _time.perf_counter()
     step_lean_jit = jax.jit(single_update_lean)
     step_full_jit = jax.jit(single_update_step)
     if initial_carry is None:
@@ -729,7 +1022,10 @@ def run_mappo_instrumented(
         "critic_network": critic_net,
     }
     history: list[dict[str, float]] = []
+    compile_wall_s = float("nan")
+    t_train0 = _time.perf_counter()
     for u in range(start_u, cfg["NUM_UPDATES"]):
+        t_u0 = _time.perf_counter()
         if u in diag_set and on_update_snapshot is not None:
             carry, full_aux = step_full_jit(carry, None)
             loss_m = full_aux["loss"]
@@ -739,16 +1035,28 @@ def run_mappo_instrumented(
             carry, lean_aux = step_lean_jit(carry, None)
             loss_m = lean_aux["loss"]
             ret = lean_aux["returned_episode_returns"]
+        if u == start_u:
+            jax.block_until_ready(carry[0][0][0].step)
+            compile_wall_s = float(_time.perf_counter() - t_init0)
         if on_checkpoint_save is not None:
             on_checkpoint_save(u, carry)
         history.append({
             "update_step": u,
+            "env_steps": int((u + 1) * cfg["ENV_STEPS_PER_UPDATE"]),
+            "wall_s": float(_time.perf_counter() - t_train0),
+            "step_wall_s": float(_time.perf_counter() - t_u0),
             "mean_returned_episode_return": float(np.mean(np.asarray(ret[-1]))) if ret is not None else float("nan"),
             "actor_loss": float(loss_m["actor_loss"]),
             "value_loss": float(loss_m["value_loss"]),
             "entropy": float(loss_m["entropy"]),
             "approx_kl": float(loss_m["approx_kl"]),
             "clip_frac": float(loss_m["clip_frac"]),
+            "selected_epoch": float(loss_m.get("selected_epoch", cfg["UPDATE_EPOCHS"])),
+            "selected_train_gain": float(loss_m.get("selected_train_gain", 0.0)),
+            "selected_est_optimism": float(loss_m.get("selected_est_optimism", 0.0)),
+            "selected_score": float(loss_m.get("selected_score", 0.0)),
+            "selected_kl": float(loss_m.get("selected_kl", 0.0)),
+            "grad_noise_trace": float(loss_m.get("grad_noise_trace", 0.0)),
         })
 
     rstate_final, final_step = carry
@@ -760,6 +1068,8 @@ def run_mappo_instrumented(
         "use_avail_actions": use_avail,
         "runner_state": rstate_final,
         "final_step": int(final_step),
+        "compile_wall_s": compile_wall_s,
+        "train_wall_s": float(_time.perf_counter() - t_train0),
         "history": history,
         "actor_params": rstate_final[0][0].params,
         "critic_params": rstate_final[0][1].params,

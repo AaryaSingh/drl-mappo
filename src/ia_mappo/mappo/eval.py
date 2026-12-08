@@ -98,6 +98,7 @@ def make_heldout_old_rollout_fn(
     n_actors = env.num_agents * n_eval_envs
     gru_dim = int(config["GRU_HIDDEN_DIM"])
     action_dim = int(env.action_space(env.agents[0]).n)
+    critic_is_central = str(config.get("CRITIC_TYPE", "centralized")) == "centralized"
 
     @jax.jit
     def _rollout_old_with_traj(
@@ -132,7 +133,11 @@ def make_heldout_old_rollout_fn(
                 for k, v in unbatchify(act, env.agents, n_eval_envs, env.num_agents).items()
             }
 
-            world_state = last_obs["world_state"].swapaxes(0, 1).reshape((n_actors, -1))
+            world_state = (
+                last_obs["world_state"].swapaxes(0, 1).reshape((n_actors, -1))
+                if critic_is_central
+                else obs_b
+            )
             cr_h_next, value = critic_network.apply(critic_params, cr_h, (world_state[None, :], l_done[None, :]))
 
             k_envs = jax.random.split(k_env, n_eval_envs)
@@ -183,7 +188,11 @@ def make_heldout_old_rollout_fn(
                 jax.lax.scan(_step_fn, (env_state, obsv, last_done, ac_h0, cr_h0), (act_keys, step_keys))
             )
         del final_es
-        last_ws = final_obs["world_state"].swapaxes(0, 1).reshape((n_actors, -1))
+        last_ws = (
+            final_obs["world_state"].swapaxes(0, 1).reshape((n_actors, -1))
+            if critic_is_central
+            else batchify(final_obs, env.agents, n_actors)
+        )
         _, last_val = critic_network.apply(critic_params, final_cr_h, (last_ws[None, :], final_done[None, :]))
         if include_wins:
             return rewards_te, dones_te, wins_te, traj_batch, ac_h0, last_val.squeeze()
