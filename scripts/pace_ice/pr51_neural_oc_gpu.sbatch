@@ -21,6 +21,8 @@ set -euo pipefail
 CONFIG="${CONFIG:-configs/mappo/pr51_stage_b_mpe.json}"
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 
+export PATH="$HOME/.local/bin:$PATH"
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$HOME/scratch/.cache/uv}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 export MPLBACKEND=Agg MPLCONFIGDIR="${TMPDIR:-/tmp}/mpl-$USER-${SLURM_JOB_ID:-0}"

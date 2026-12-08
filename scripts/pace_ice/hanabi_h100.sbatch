@@ -43,6 +43,8 @@ set -euo pipefail
 CONFIG="${CONFIG:-configs/mappo/hanabi_stage_a_matched_budget.json}"
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 
+export PATH="$HOME/.local/bin:$PATH"
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$HOME/scratch/.cache/uv}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 export MPLBACKEND=Agg MPLCONFIGDIR="${TMPDIR:-/tmp}/mpl-$USER-${SLURM_JOB_ID:-0}"
