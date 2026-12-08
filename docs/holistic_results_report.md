@@ -8,6 +8,8 @@
   - PR #4.2 Experiment F (32 seeds, `1,766,016` rows, `code_version: 24d4864-pr42-hardened`): `results/pr42_budget_32seed/budget_report.md`
   - PR #5 Passive Amendments (Sections A–I, Gates Q1–Q10): `results/pr5_amendments/pr5_report.md`, `results/pr5_amendments/pr5_summary.json`
   - PR #5 Early-Stopping Spec: [`docs/pr5_heldout_early_stopping_spec.md`](pr5_heldout_early_stopping_spec.md)
+  - PR #5.1 Neural OC-MAPPO Stage A Pilot: [`docs/pr51_stage_a_pilot.md`](pr51_stage_a_pilot.md), `results/pr51_stage_a_pilot/neural_oc_report.md`
+  - Hanabi Neural MAPPO Integration & Pilot: [`docs/hanabi_integration.md`](hanabi_integration.md), `results/hanabi_pilot/hanabi_report.md`
 
 ---
 
@@ -20,6 +22,8 @@
 | **PR #4.2 Experiment E (Cross-Time `T2`, 32 Seeds)** | `32` seeds, `2,073,600` candidate rows (`3x4` & `5x16`, `H in {4..64}`, `B in {16..4096}`) | Does cross-time `T2` beat `G1` and shrunk `I2` (`cov_i2`) at `B <= 256`? | **Statistically yes, practically no.** Beats both with 95% CI excluding zero at `B=16`, but **0/6** primary cells reach the 10% practical RMSE threshold at `B <= 256`. |
 | **PR #4.2 Experiment F (Error Budget, 32 Seeds)** | `32` seeds, `1,766,016` rows (`exact`, `mc`, `gae95`, `gae0`, `e0/e2/e8`) | How do critic error, same-batch optimism, and destructive interference limit `cov_i2`? | Critic error erodes `cov_i2` RMSE gains under `mc`/`gae95`; same-batch optimism reaches `+1.29` (`mc`) to `+5.02` (`gae95_e8`) in `5x16`; `cov_i2` cuts destructive-interference FAR by >=10 pt in coupled `3x4` (and `5x16` at `B=256` for `gae95`/`gae0`), but incidence is `0.3%` coupled / `0.0%` additive. |
 | **PR #5 Passive Amendments (Gates Q1–Q10)** | Exact ceilings, SGD/Adam optimism scaling, gradient covariance, OC vs holdout vs CV-Refit | What drives optimization-induced optimism, and can zero-holdout OC / CV-Refit match or beat data-splitting holdout at equal budget? | **All 10 diagnostic gates verified.** Exact population `G1` ceiling regret is `0.0`; SGD optimism scales as `B^-1.023` and Adam step-1 as `B^-0.513`; at equal budget, `OC` and `CV-Refit` (`mean ΔJ = 0.478666`) outperform `holdout` (`0.392759`). |
+| **PR #5.1 Neural OC Stage A Pilot** | `72` checkpoints across `gru64_shared`, `mlp64_shared`, `gru64_ind`, and 8-epoch stress `ref_gru64_stress` | Do matrix-free neural gradient covariance & Adam optimism estimators track empirical optimism in real MAPPO? | **Stage A passed (`76/76` tests).** Stress optimism jumps to `+0.20361`; `opt_adam_precond` (`r=+0.972`) and `opt_adam_influence` (`r=+0.961`) correlate strongly, though `opt_adam_precond` over-penalizes nominal runs (`+0.04009` bias). |
+| **Hanabi Neural MAPPO Pilot** | 2-player 5x5 Hanabi (`w=128`, `202,389` params, `32` updates, `131,072` steps, `eval_steps=128`) | Does neural MAPPO learn Hanabi with acting-player masking, and does reuse induce optimism? | **Pilot passed (`79/79` tests).** `J00` rises `0.000 -> 2.4375` (`life_exhaustion_rate` drops `1.000 -> 0.1875`); `u=31` epoch-4 optimism reaches `+0.05622` (`train_g1=+0.05338` vs `ho_gae_g1=-0.00284`). |
 
 ---
 
@@ -113,12 +117,35 @@ Implementing PR #5 passive research amendments (`src/ia_mappo/pr5_diagnostics.py
 
 ---
 
-## 6. Synthesis & Next Research Gate
+## 6. PR #5.1 Neural OC-MAPPO Stage A Pilot (`results/pr51_stage_a_pilot`)
+
+Moving from tabular/Gaussian experiments to actual neural MAPPO policies ([`docs/pr51_stage_a_pilot.md`](pr51_stage_a_pilot.md)):
+
+| Run ID | Arch | Width | Shared | Actor Params | Epochs | LR | Final Optimism (GAE) | Final Optimism (MC) | Grad Noise Trace | Cross-Agent Cov Ratio |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `stage_a_spread_gru64_shared` | `gru` | 64 | 1 | 30,533 | 4 | 0.002 | +0.01336 | +0.01269 | 1.4960e-01 | -0.063 |
+| `stage_a_spread_mlp64_shared` | `mlp` | 64 | 1 | 5,701 | 4 | 0.002 | +0.00951 | +0.00915 | 1.0954e-01 | -0.066 |
+| `stage_a_spread_gru64_ind` | `gru` | 64 | 0 | 91,599 | 4 | 0.002 | +0.00533 | +0.00603 | 7.7232e-02 | +0.000 |
+| `stage_a_ref_gru64_stress` | `gru` | 64 | 1 | 33,650 | 8 | 0.006 | +0.20361 | +0.20373 | 8.4970e-01 | +0.015 |
+
+- **Optimism calibration (`epochs > 0`):** `opt_adam_precond` achieves `r = +0.972` vs empirical optimism (`GAE` & `MC`) with `+0.04009` bias (over-penalizing nominal updates, while recovering `+0.52812` on the 8-epoch stress run where `final_epoch` dropped to `-0.59692`). `opt_adam_influence` (`r = +0.961` vs GAE, `r = +0.941` vs LOGO ref) and `opt_sgd_heuristic` (`r = +0.927` vs GAE, `r = +0.996` vs LOGO ref) under-penalized (`-0.04989` and `-0.05680` bias).
+
+---
+
+## 7. Hanabi Neural MAPPO Integration & Pilot (`results/hanabi_pilot`)
+
+Integrated 2-player, 5-color, 5-rank Hanabi ([`docs/hanabi_integration.md`](hanabi_integration.md)) with `HanabiWorldStateWrapper` (no actor observation leakage), legal-action masking, acting-player PPO loss masking (`MASK_INACTIVE_ACTOR_LOSS=True`), mixed-checkpoint contrast (`J00, J0k, Jk0, Jkk`), symmetric cross-play, and `OBLAgentR2D2` support:
+
+- **Masking invariants verified (`79/79` tests passing):** Inactive players contribute zero action-ratio deviation (`|ratio - 1.0| < 1e-6`), and same-timestep pairwise interaction statistics vanish (`raw_trans_pair == raw_env_pair == raw_ep_pair == 0.0` at `atol=1e-7`).
+- **Pilot (`hanabi_pilot_w128_e4`, `32` updates, `131,072` steps, `1650.1 steps/s` CPU):** Complete-episode evaluation score `J00` rose from `0.000` (`u=0`, `life_exhaustion_rate=1.000`) to `0.625` (`u=15`, `0.6875`) to `2.4375` (`u=31`, `0.1875`). At `u=31`, in-sample `train_g1` grew `+0.01126 -> +0.05338` across epochs `1..4` while held-out `ho_gae_g1` remained `-0.00064 -> -0.00284` (`optimism_gae = +0.05622`).
+
+---
+
+## 8. Synthesis & Next Research Gate
 
 1. **Do NOT implement an interaction-aware (`I2` / `Cov-PP` / `T2`) active optimizer:**
    - PR #4.1 showed no OOS gain over `KL + G1` on MPE or SMAX `2s3z`, plus structural degradation from state-visitation shift `E_shift` in additive multi-step tasks.
    - PR #4.2 Experiment E (`32` seeds) showed `T2` fails the 10% practical RMSE threshold at `B <= 256` across all 6 primary cells.
    - PR #4.2 Experiment F (`32` seeds) showed critic error + same-batch optimism dominate finite-sample behavior, and `0.3%` / `0.0%` destructive-interference incidence does not justify global second-order gating.
-2. **Equal-budget rollout reuse matters for PR #5:**
-   - PR #5 Q10 demonstrates that naive data-splitting (`holdout`, `mean ΔJ = 0.392759`) sacrifices sample efficiency relative to full-budget `OC` / `CV-Refit` / `Standard` (`0.478666`) at matched simulator interactions.
-   - Any future PR #5 live MAPPO test following [`docs/pr5_heldout_early_stopping_spec.md`](pr5_heldout_early_stopping_spec.md) must evaluate `CV-Refit` / analytical `OC` / split-batch epoch early stopping strictly at matched total environment steps and clear its pre-registered Go/No-Go gate before any active optimizer is adopted.
+2. **Active OC-MAPPO remains CLOSED pending GPU Stage B/C & Hanabi dev runs:**
+   - Run PR #5.1 Stage B ([`configs/mappo/pr51_stage_b_mpe.json`](../configs/mappo/pr51_stage_b_mpe.json)) via [`scripts/pace_ice/pr51_neural_oc_gpu.sbatch`](../scripts/pace_ice/pr51_neural_oc_gpu.sbatch) and Hanabi dev/scaling ([`configs/mappo/hanabi_dev_baseline.json`](../configs/mappo/hanabi_dev_baseline.json), [`configs/mappo/hanabi_scaling.json`](../configs/mappo/hanabi_scaling.json)) via [`scripts/pace_ice/hanabi_h100.sbatch`](../scripts/pace_ice/hanabi_h100.sbatch) on PACE ICE H100 before any active OC-MAPPO decision.
