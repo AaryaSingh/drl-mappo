@@ -44,6 +44,21 @@ Executed locally on CPU (`131,072` interaction budget, width `128`, `202,389` ac
 
 *Note:* These `131k`-step CPU smoke runs validate end-to-end correctness and budget parity only; 10M/100M-step H100 runs are required to evaluate convergence and competitive Hanabi scores (paper `23.89`). Notice `heldout_g1` completed `25` updates (`128,000` steps) vs `32` updates due to charging its `VAL_ENVS=8` validation budget, and `smoke_oc_mappo` kept `mean_selected_epoch = 8.00` under `sgd_trace_heuristic` (`LR=5e-4`).
 
+### 3.1 PACE ICE GPU Verification (`7641330`, `NVIDIA L40S 46068 MiB`, `results/hanabi_gpu_smoke`)
+
+Executed on PACE ICE `coc-gpu` (`jax devices: [CudaDevice(id=0)]`, wall time `00:10:39`, `0` errors, all `ckpt_*.bin` states saved):
+
+| Run ID | Peak GPU Mem | Compile (s) | Train Steps/s | AUC (Steps) | Eval Score ± SE | Mean Sel Epoch |
+|---|---:|---:|---:|---:|---:|---:|
+| `smoke_standard_4ep` | `559.14 MiB` | `72.19` | `2285.6` | `0.376` | `0.688 ± 0.176` | `4.00` |
+| `smoke_kl_early_stop` | `559.14 MiB` | `41.41` | `2014.8` | `0.563` | `1.688 ± 0.286` | `7.81` |
+| `smoke_heldout_g1` | `559.14 MiB` | `47.39` | `1604.1` | `0.355` | `0.656 ± 0.177` | `4.24` |
+| `smoke_oc_mappo` | `559.14 MiB` | `44.36` | `1859.1` | `0.505` | `1.094 ± 0.328` | `8.00` |
+
+- **Queued 10M-Step Stage A H100 Arrays (`ice-gpu`):**
+  - `7641331_[0-2]`: `hanabi_stage_a_baselines.json` (`PENDING`, Priority; released transient hold on task `0`).
+  - `7641332_[0-2]`: `hanabi_stage_a_matched_budget.json` (`PENDING`, Priority).
+
 ---
 
 ## 4. Reproducible PACE ICE GPU Commands
