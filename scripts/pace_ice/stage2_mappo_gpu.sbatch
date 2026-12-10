@@ -10,12 +10,13 @@
 #SBATCH --job-name=hanabi-100m
 #SBATCH --account=coc
 #SBATCH --qos=coc-ice
-#SBATCH --partition=coc-gpu
+#SBATCH --partition=coc-gpu,ice-gpu
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=6
-#SBATCH --gres=gpu:l40s:1
-#SBATCH --mem=32G
+#SBATCH --cpus-per-task=2
+#SBATCH --gres=gpu:1
+#SBATCH --constraint=nvidia-gpu
+#SBATCH --mem=24G
 #SBATCH --time=08:00:00
 set -euo pipefail
 
