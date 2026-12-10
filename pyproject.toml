@@ -1,0 +1,35 @@
+[project]
+name = "ia-mappo"
+version = "0.1.0"
+description = "Interaction diagnostics for cooperative PPO"
+requires-python = ">=3.10"
+dependencies = [
+    "matplotlib>=3.8,<4",
+    "numpy>=1.26,<3",
+]
+
+[project.optional-dependencies]
+mappo = [
+    "chex>=0.1.86; python_version >= '3.11'",
+    "distrax>=0.1.5; python_version >= '3.11'",
+    "flax>=0.8.2; python_version >= '3.11'",
+    "jax>=0.4.25; python_version >= '3.11'",
+    "jaxmarl>=0.2.0; python_version >= '3.11'",
+    "optax>=0.2.2; python_version >= '3.11'",
+]
+cuda = [
+    "jax[cuda12]>=0.4.25; python_version >= '3.11' and sys_platform == 'linux'",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

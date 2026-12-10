@@ -1,0 +1,46 @@
+{
+  "name": "pilot",
+  "description": "Stage B CPU pilot covering additive/pairwise/three-way games, KL budgets, random & gradient directions, unit-var vs coeff normalization, nested samples, and cross-fitting.",
+  "seed": 1001,
+  "output": "results/pr3_pilot",
+  "tol": 1e-10,
+  "ref_oracle_samples": 8192,
+  "bootstrap_trans_reps": 80,
+  "additive_covariance": {
+    "enabled": true,
+    "agents": [8, 16],
+    "kl_targets": [0.05, 0.2],
+    "samples": [256, 1024],
+    "regimes": ["uniform", "reward_aligned", "reward_opposed", "mixed"],
+    "candidates_per_cell": 8,
+    "repeats": 2,
+    "norm_modes": ["coeff", "unit_var"]
+  },
+  "factorial": {
+    "enabled": true,
+    "agents": [2, 4, 8],
+    "topologies": ["chain", "dense"],
+    "coupling_triple_pairs": [[0.0, 0.0], [1.0, 0.0], [1.0, 2.0]],
+    "kl_targets": [0.05, 0.2],
+    "directions": ["random", "gradient"],
+    "norm_modes": ["coeff", "unit_var"],
+    "kl_regime": "fixed_team",
+    "reference_n": 8,
+    "samples": [128, 1024, 4096],
+    "train_trials": 2,
+    "val_trials": 1,
+    "test_trials": 2,
+    "repeats": 2
+  },
+  "crossfit_unequal_check": {
+    "enabled": true,
+    "frac_a": 0.25,
+    "max_candidates": 48
+  },
+  "benchmarks": {
+    "enabled": true,
+    "agents": [2, 8, 16, 32],
+    "samples": [128, 1024, 4096],
+    "repeats": 5
+  }
+}

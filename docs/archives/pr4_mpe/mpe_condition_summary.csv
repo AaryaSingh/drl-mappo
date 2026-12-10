@@ -1,0 +1,7 @@
+run_id,env_name,regime,n_checkpoints,final_ep_return_mean,final_ep_return_std,team_kl_min,team_kl_max,raw_g1_min,raw_g1_max,raw_i2_min,raw_i2_max,conf_harmful_step,conf_beneficial_step,conf_harmful_disc_ep,conf_beneficial_disc_ep,r_g1_vs_step,r_g2_vs_step,r_covpp_vs_step,r_kl_vs_step
+mpe_spread_n3_nom,MPE_simple_spread_v3,nominal,200,-54.8181,5.6067,0.000032,0.054667,0.000616,0.337707,-0.022857,0.009528,3,22,7,12,0.159533,0.144684,0.148245,0.097070
+mpe_spread_n3_stress_ep8,MPE_simple_spread_v3,stress_aggressive,400,-61.3858,3.6534,0.000270,1.448408,0.012429,3.613235,-1.055064,1.073595,9,29,4,23,0.137798,0.084471,0.092644,0.057322
+mpe_spread_n3_clip01,MPE_simple_spread_v3,nominal,200,-54.1519,5.4869,0.000016,0.018141,0.000389,0.211268,-0.008389,0.002340,2,23,1,16,0.230057,0.228549,0.228710,0.167397
+mpe_spread_w64_s64,MPE_simple_spread_v3,nominal,200,-63.4950,2.7244,0.000007,0.046696,0.000136,0.388056,-0.022934,0.010293,9,13,2,10,0.200107,0.204332,0.201948,0.147992
+mpe_spread_n6_nom,MPE_simple_spread_v3,nominal,200,-211.5254,12.8268,0.000011,0.075016,-0.062065,1.551368,-0.231625,0.043865,6,25,6,12,0.085732,0.076417,0.076040,0.052033
+mpe_reference_nom,MPE_simple_reference_v3,nominal,200,-39.5250,5.4248,0.000011,0.052951,0.000519,0.731944,-0.038196,0.010651,3,17,7,15,0.404034,0.400658,0.402833,0.298609

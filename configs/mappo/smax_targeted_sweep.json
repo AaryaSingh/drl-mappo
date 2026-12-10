@@ -1,0 +1,74 @@
+{
+  "name": "pr4_smax_targeted_sweep",
+  "description": "Tightly coupled cooperative SMAX sweep (2s3z and 3m) under nominal and aggressive multi-epoch regimes to complement near-additive MPE benchmarks.",
+  "seed": 505,
+  "output": "results/pr4_smax_sweep",
+  "runs": [
+    {
+      "run_id": "smax_2s3z_nom",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 32,
+      "eval_steps": 128,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    },
+    {
+      "run_id": "smax_2s3z_stress_ep8",
+      "env_kind": "jaxmarl",
+      "regime": "stress_aggressive",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 32,
+      "eval_steps": 128,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.005,
+        "CLIP_EPS": 0.3
+      }
+    },
+    {
+      "run_id": "smax_3m_nom",
+      "env_kind": "jaxmarl",
+      "regime": "nominal",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 32,
+      "eval_steps": 128,
+      "max_diag_updates": 10,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "3m"},
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+{
+  "analytical_checks": {
+    "n_batches": 10368,
+    "n_candidates": 3456,
+    "max_abs_kl_error": 4.163336342344337e-16,
+    "additive_max_abs_oracle_pair": 0.0,
+    "additive_max_abs_oracle_remainder": 0.0,
+    "pairwise_max_abs_oracle_remainder": 0.0,
+    "threeway_n2_max_abs_oracle_remainder": 0.0,
+    "threeway_ge4_max_abs_oracle_remainder": 0.04540132137487686,
+    "threeway_ge4_nonzero_remainder_frac": 1.0,
+    "oracle_expansion_max_abs_diff": 2.886579864025407e-15,
+    "g2_identity_max_abs_diff": 4.440892098500626e-16,
+    "mse_decomposition": {
+      "g1": {
+        "mse_total": 0.0030941573094461607,
+        "mse_oracle": 0.002639176900336141,
+        "mse_sample": 0.0004681720090215505,
+        "two_cov_oracle_sample": -1.3191599911530325e-05,
+        "identity_abs_diff": 8.673617379884035e-19
+      },
+      "g2": {
+        "mse_total": 0.0005664675091546362,
+        "mse_oracle": 1.3871676981008773e-05,
+        "mse_sample": 0.0005492553662661604,
+        "two_cov_oracle_sample": 3.340465907466949e-06,
+        "identity_abs_diff": 1.0842021724855044e-19
+      },
+      "joint_is": {
+        "mse_total": 0.0005791448728054569,
+        "mse_oracle": 0.0,
+        "mse_sample": 0.0005791448728054569,
+        "two_cov_oracle_sample": 0.0,
+        "identity_abs_diff": 0.0
+      }
+    }
+  },
+  "summary_consistency": {
+    "checked_summary_rows": 1440,
+    "max_abs_diff": 0.0
+  },
+  "phase05_checks": {
+    "n_batches": 14720,
+    "n_candidates": 7040,
+    "max_abs_kl_error": 5.551115123125783e-16,
+    "additive_max_abs_oracle_pair": 0.0,
+    "additive_max_abs_oracle_remainder": 0.0,
+    "pairwise_max_abs_oracle_remainder": 0.0,
+    "threeway_n2_max_abs_oracle_remainder": 0.0,
+    "threeway_ge4_max_abs_oracle_remainder": 0.04573254166003746,
+    "threeway_ge4_nonzero_remainder_frac": 1.0,
+    "oracle_expansion_max_abs_diff": 5.551115123125783e-15,
+    "g2_identity_max_abs_diff": 8.881784197001252e-16,
+    "mse_decomposition": {
+      "g1": {
+        "mse_total": 0.013059697767515291,
+        "mse_oracle": 0.011639200643171178,
+        "mse_sample": 0.0014921624521470726,
+        "two_cov_oracle_sample": -7.166532780295724e-05,
+        "identity_abs_diff": 3.469446951953614e-18
+      },
+      "g2": {
+        "mse_total": 0.0017695296213912361,
+        "mse_oracle": 2.2891104327193438e-05,
+        "mse_sample": 0.0017490965666432676,
+        "two_cov_oracle_sample": -2.4580495792251972e-06,
+        "identity_abs_diff": 2.168404344971009e-19
+      },
+      "joint_is": {
+        "mse_total": 0.0018534502217706853,
+        "mse_oracle": 0.0,
+        "mse_sample": 0.0018534502217706853,
+        "two_cov_oracle_sample": 0.0,
+        "identity_abs_diff": 0.0
+      }
+    }
+  },
+  "phase05_meta": {
+    "eb_alpha": 3.1,
+    "learned_theta": [
+      1.7770457151065702,
+      0.029345137672055877,
+      0.06308544270229056,
+      -0.00053269523277622,
+      -0.05368050029524826,
+      -0.13332398480634133,
+      0.0008283135816822542
+    ],
+    "oracle_global_lambda": 0.9738174435979408,
+    "n_train_candidates": 3520,
+    "n_eval_candidates": 3520
+  },
+  "figures": [
+    {
+      "figure": "fig1_error_decomposition",
+      "title": "Oracle Approximation vs. Finite-Sample Error Decomposition"
+    },
+    {
+      "figure": "fig2_team_size_coupling_crossover",
+      "title": "Team-Size and Coupling Crossover: Paired RMSE Differences and Exploratory Cell Counts"
+    },
+    {
+      "figure": "fig3_decision_error_rates",
+      "title": "False Acceptance and False Rejection Rates Across Team Size and Direction"
+    },
+    {
+      "figure": "fig4_matched_kl_utility",
+      "title": "Pairwise SNR and Candidate-Grouped Held-Out Predictive Comparison"
+    },
+    {
+      "figure": "fig5_topology_and_threeway_control",
+      "title": "Interaction Topology and Three-Way Negative Control"
+    },
+    {
+      "figure": "fig6_phase05_sample_and_team_scaling",
+      "title": "Phase 0.5 Shrinkage Estimators Across Sample Size and Team Size (N=2..64)"
+    },
+    {
+      "figure": "fig7_phase05_shrinkage_and_overshoot",
+      "title": "Phase 0.5 Shrinkage Regime Tradeoff and Gradient-Overshoot Replication"
+    }
+  ]
+}

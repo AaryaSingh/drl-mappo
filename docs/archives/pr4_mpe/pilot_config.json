@@ -1,0 +1,285 @@
+{
+  "upstream_repo": "https://github.com/FLAIROx/JaxMARL",
+  "upstream_commit": "3f4f3d3fc5de08cf179b6dae7db68d40abe85b5f",
+  "upstream_license": "Apache-2.0",
+  "config": {
+    "name": "pr4_pilot_stage_ab",
+    "description": "Stage A exact cooperative matrix game parity + Stage B small CPU MPE passive MAPPO pilot before larger sweeps.",
+    "seed": 42,
+    "output": "results/pr4_pilot",
+    "runs": [
+      {
+        "run_id": "matrix_chain_n4",
+        "env_kind": "matrix_game",
+        "regime": "exact_matrix",
+        "agents": 4,
+        "topology": "chain",
+        "coupling": 1.0,
+        "triple": 0.0,
+        "horizon": 1,
+        "seeds": [
+          0,
+          1,
+          2
+        ],
+        "eval_envs": 64,
+        "eval_steps": 16,
+        "max_diag_updates": 6,
+        "mappo": {
+          "NUM_ENVS": 16,
+          "NUM_STEPS": 16,
+          "TOTAL_TIMESTEPS": 4096,
+          "FC_DIM_SIZE": 32,
+          "GRU_HIDDEN_DIM": 32,
+          "UPDATE_EPOCHS": 4,
+          "NUM_MINIBATCHES": 4,
+          "LR": 0.02,
+          "ENT_COEF": 0.0
+        }
+      },
+      {
+        "run_id": "matrix_threeway_n4",
+        "env_kind": "matrix_game",
+        "regime": "exact_matrix",
+        "agents": 4,
+        "topology": "dense",
+        "coupling": 1.0,
+        "triple": 1.5,
+        "horizon": 1,
+        "seeds": [
+          0,
+          1,
+          2
+        ],
+        "eval_envs": 64,
+        "eval_steps": 16,
+        "max_diag_updates": 6,
+        "mappo": {
+          "NUM_ENVS": 16,
+          "NUM_STEPS": 16,
+          "TOTAL_TIMESTEPS": 4096,
+          "FC_DIM_SIZE": 32,
+          "GRU_HIDDEN_DIM": 32,
+          "UPDATE_EPOCHS": 4,
+          "NUM_MINIBATCHES": 4,
+          "LR": 0.02,
+          "ENT_COEF": 0.0
+        }
+      },
+      {
+        "run_id": "mpe_spread_nominal",
+        "env_kind": "jaxmarl",
+        "regime": "nominal",
+        "seeds": [
+          0,
+          1,
+          2
+        ],
+        "eval_envs": 24,
+        "eval_steps": 50,
+        "max_diag_updates": 6,
+        "mappo": {
+          "ENV_NAME": "MPE_simple_spread_v3",
+          "NUM_ENVS": 16,
+          "NUM_STEPS": 64,
+          "TOTAL_TIMESTEPS": 65536,
+          "FC_DIM_SIZE": 64,
+          "GRU_HIDDEN_DIM": 64,
+          "UPDATE_EPOCHS": 4,
+          "NUM_MINIBATCHES": 4,
+          "LR": 0.002,
+          "CLIP_EPS": 0.2
+        }
+      },
+      {
+        "run_id": "mpe_spread_stress_lr_ep",
+        "env_kind": "jaxmarl",
+        "regime": "stress_aggressive",
+        "seeds": [
+          0,
+          1,
+          2
+        ],
+        "eval_envs": 24,
+        "eval_steps": 50,
+        "max_diag_updates": 6,
+        "mappo": {
+          "ENV_NAME": "MPE_simple_spread_v3",
+          "NUM_ENVS": 16,
+          "NUM_STEPS": 64,
+          "TOTAL_TIMESTEPS": 65536,
+          "FC_DIM_SIZE": 64,
+          "GRU_HIDDEN_DIM": 64,
+          "UPDATE_EPOCHS": 8,
+          "NUM_MINIBATCHES": 4,
+          "LR": 0.008,
+          "CLIP_EPS": 0.2
+        }
+      },
+      {
+        "run_id": "mpe_reference_nominal",
+        "env_kind": "jaxmarl",
+        "regime": "nominal",
+        "seeds": [
+          0,
+          1,
+          2
+        ],
+        "eval_envs": 24,
+        "eval_steps": 50,
+        "max_diag_updates": 6,
+        "mappo": {
+          "ENV_NAME": "MPE_simple_reference_v3",
+          "NUM_ENVS": 16,
+          "NUM_STEPS": 64,
+          "TOTAL_TIMESTEPS": 65536,
+          "FC_DIM_SIZE": 64,
+          "GRU_HIDDEN_DIM": 64,
+          "UPDATE_EPOCHS": 4,
+          "NUM_MINIBATCHES": 4,
+          "LR": 0.002,
+          "CLIP_EPS": 0.2
+        }
+      }
+    ]
+  },
+  "run_summaries": [
+    {
+      "run_id": "matrix_chain_n4",
+      "train_seed": 0,
+      "regime": "exact_matrix",
+      "env_name": "CooperativeMatrixGame",
+      "num_updates": 16,
+      "final_mean_returned_episode_return": 3.7320501804351807,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "matrix_chain_n4",
+      "train_seed": 1,
+      "regime": "exact_matrix",
+      "env_name": "CooperativeMatrixGame",
+      "num_updates": 16,
+      "final_mean_returned_episode_return": 2.732050895690918,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "matrix_chain_n4",
+      "train_seed": 2,
+      "regime": "exact_matrix",
+      "env_name": "CooperativeMatrixGame",
+      "num_updates": 16,
+      "final_mean_returned_episode_return": 2.732050895690918,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "matrix_threeway_n4",
+      "train_seed": 0,
+      "regime": "exact_matrix",
+      "env_name": "CooperativeMatrixGame",
+      "num_updates": 16,
+      "final_mean_returned_episode_return": 4.754313945770264,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "matrix_threeway_n4",
+      "train_seed": 1,
+      "regime": "exact_matrix",
+      "env_name": "CooperativeMatrixGame",
+      "num_updates": 16,
+      "final_mean_returned_episode_return": 3.937816858291626,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "matrix_threeway_n4",
+      "train_seed": 2,
+      "regime": "exact_matrix",
+      "env_name": "CooperativeMatrixGame",
+      "num_updates": 16,
+      "final_mean_returned_episode_return": 3.937816858291626,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_spread_nominal",
+      "train_seed": 0,
+      "regime": "nominal",
+      "env_name": "MPE_simple_spread_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -72.36034393310547,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_spread_nominal",
+      "train_seed": 1,
+      "regime": "nominal",
+      "env_name": "MPE_simple_spread_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -60.4278678894043,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_spread_nominal",
+      "train_seed": 2,
+      "regime": "nominal",
+      "env_name": "MPE_simple_spread_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -59.75315475463867,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_spread_stress_lr_ep",
+      "train_seed": 0,
+      "regime": "stress_aggressive",
+      "env_name": "MPE_simple_spread_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -67.92084503173828,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_spread_stress_lr_ep",
+      "train_seed": 1,
+      "regime": "stress_aggressive",
+      "env_name": "MPE_simple_spread_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -68.34136199951172,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_spread_stress_lr_ep",
+      "train_seed": 2,
+      "regime": "stress_aggressive",
+      "env_name": "MPE_simple_spread_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -66.183837890625,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_reference_nominal",
+      "train_seed": 0,
+      "regime": "nominal",
+      "env_name": "MPE_simple_reference_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -43.51557922363281,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_reference_nominal",
+      "train_seed": 1,
+      "regime": "nominal",
+      "env_name": "MPE_simple_reference_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -42.109500885009766,
+      "n_diagnostic_updates": 6
+    },
+    {
+      "run_id": "mpe_reference_nominal",
+      "train_seed": 2,
+      "regime": "nominal",
+      "env_name": "MPE_simple_reference_v3",
+      "num_updates": 64,
+      "final_mean_returned_episode_return": -42.78268814086914,
+      "n_diagnostic_updates": 6
+    }
+  ],
+  "n_checkpoint_rows": 432,
+  "n_history_rows": 672
+}

@@ -1,0 +1,75 @@
+{
+  "seed": 7300,
+  "runs": [
+    {
+      "run_id": "stage_b_standard_4ep",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "stage_b_100m",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "final_eval_envs": 512,
+      "eval_steps": 128,
+      "max_diag_updates": 12,
+      "checkpoint_every": 100,
+      "curve_stride": 5,
+      "mappo": {
+        "FC_DIM_SIZE": 256,
+        "GRU_HIDDEN_DIM": 256,
+        "NUM_ENVS": 512,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 100000000,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "standard"
+      }
+    },
+    {
+      "run_id": "stage_b_kl_early_stop",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "stage_b_100m",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "final_eval_envs": 512,
+      "eval_steps": 128,
+      "max_diag_updates": 12,
+      "checkpoint_every": 100,
+      "curve_stride": 5,
+      "mappo": {
+        "FC_DIM_SIZE": 256,
+        "GRU_HIDDEN_DIM": 256,
+        "NUM_ENVS": 512,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 100000000,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "kl_early_stop",
+        "KL_LIMIT": 0.03
+      }
+    },
+    {
+      "run_id": "stage_b_oc_mappo",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "stage_b_100m",
+      "seeds": [0, 1, 2],
+      "eval_envs": 128,
+      "final_eval_envs": 512,
+      "eval_steps": 128,
+      "max_diag_updates": 12,
+      "checkpoint_every": 100,
+      "curve_stride": 5,
+      "mappo": {
+        "FC_DIM_SIZE": 256,
+        "GRU_HIDDEN_DIM": 256,
+        "NUM_ENVS": 512,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 100000000,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "oc_mappo",
+        "OC_ESTIMATOR": "sgd_trace_heuristic",
+        "OC_COEF": 1.0,
+        "KL_LIMIT": 0.05
+      }
+    }
+  ]
+}

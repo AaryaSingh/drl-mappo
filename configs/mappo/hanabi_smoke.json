@@ -1,0 +1,95 @@
+{
+  "seed": 7000,
+  "runs": [
+    {
+      "run_id": "smoke_standard_4ep",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_pilot",
+      "seeds": [0],
+      "eval_envs": 16,
+      "final_eval_envs": 32,
+      "eval_steps": 128,
+      "max_diag_updates": 2,
+      "checkpoint_every": 16,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 32,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 131072,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "standard"
+      }
+    },
+    {
+      "run_id": "smoke_kl_early_stop",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_pilot",
+      "seeds": [0],
+      "eval_envs": 16,
+      "final_eval_envs": 32,
+      "eval_steps": 128,
+      "max_diag_updates": 2,
+      "checkpoint_every": 16,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 32,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 131072,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "kl_early_stop",
+        "KL_LIMIT": 0.03
+      }
+    },
+    {
+      "run_id": "smoke_heldout_g1",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_pilot",
+      "seeds": [0],
+      "eval_envs": 16,
+      "final_eval_envs": 32,
+      "eval_steps": 128,
+      "max_diag_updates": 2,
+      "checkpoint_every": 16,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 32,
+        "VAL_ENVS": 8,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 131072,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "heldout_g1",
+        "KL_LIMIT": 0.05
+      }
+    },
+    {
+      "run_id": "smoke_oc_mappo",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_pilot",
+      "seeds": [0],
+      "eval_envs": 16,
+      "final_eval_envs": 32,
+      "eval_steps": 128,
+      "max_diag_updates": 2,
+      "checkpoint_every": 16,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 32,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 131072,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "oc_mappo",
+        "OC_ESTIMATOR": "sgd_trace_heuristic",
+        "OC_COEF": 1.0,
+        "KL_LIMIT": 0.05
+      }
+    }
+  ]
+}

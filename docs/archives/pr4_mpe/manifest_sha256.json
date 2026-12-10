@@ -1,0 +1,171 @@
+{
+  "pr": "PR #4 (passive JaxMARL MAPPO diagnostics & MPE sweep)",
+  "branch": "research/pr4-passive-mappo",
+  "base_branch": "research/pr3-adaptive-shrinkage",
+  "source_commit": "64cdd07694e7b85033f32cb014cefea29e39be1a",
+  "reproduction_commands": [
+    "uv run pytest -v",
+    "uv run python -m ia_mappo.mappo --config configs/mappo/pilot_stage_ab.json",
+    "uv run python -m ia_mappo.analysis.mappo_analysis --input results/pr4_pilot --output results/pr4_pilot/analysis --bootstrap 1000 --seed 0",
+    "uv run python -m ia_mappo.mappo --config configs/mappo/mpe_targeted_sweep.json",
+    "uv run python -m ia_mappo.analysis.mappo_analysis --input results/pr4_mpe_sweep --output results/pr4_mpe_sweep/analysis --bootstrap 1000 --seed 0"
+  ],
+  "archived_copies": {
+    "results/pr4_mpe_sweep/config.json": "docs/archives/pr4_mpe/mpe_sweep_config.json",
+    "results/pr4_mpe_sweep/analysis/mappo_meta.json": "docs/archives/pr4_mpe/mpe_meta.json",
+    "results/pr4_mpe_sweep/analysis/mappo_report.md": "docs/archives/pr4_mpe/mpe_report.md",
+    "results/pr4_mpe_sweep/analysis/mappo_predictive.csv": "docs/archives/pr4_mpe/mpe_predictive.csv",
+    "results/pr4_mpe_sweep/analysis/mappo_raw_scores.csv": "docs/archives/pr4_mpe/mpe_raw_scores.csv",
+    "results/pr4_mpe_sweep/analysis/mappo_uncertainty.csv": "docs/archives/pr4_mpe/mpe_uncertainty.csv",
+    "results/pr4_pilot/config.json": "docs/archives/pr4_mpe/pilot_config.json",
+    "results/pr4_pilot/analysis/mappo_meta.json": "docs/archives/pr4_mpe/pilot_meta.json",
+    "results/pr4_pilot/analysis/mappo_report.md": "docs/archives/pr4_mpe/pilot_report.md"
+  },
+  "artifact_checksums": [
+    {
+      "path": "configs/mappo/mpe_targeted_sweep.json",
+      "bytes": 3578,
+      "sha256": "4471e88fda222a3e94ed590ff412ad67502020ba10ea184c09e2f422ded35313"
+    },
+    {
+      "path": "configs/mappo/pilot_stage_ab.json",
+      "bytes": 2998,
+      "sha256": "ab41590f90ced4e9a3a2d95acd7444febffce7c7a62601b3462e5523c7aae2f6"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_condition_summary.csv",
+      "bytes": 1327,
+      "sha256": "40cefc58b1f1fc91a45fc7029b2e31c4e911aab32e594ead3eb65146750ce3c4"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_meta.json",
+      "bytes": 264,
+      "sha256": "754f12b06d0877875d34938876b236a3399ac11753043275c0c96d4785279ef7"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_predictive.csv",
+      "bytes": 14956,
+      "sha256": "de037ff828ac7fe39040a4da4ccc32ea0a6b9b24c2f3561ce2aa57612898c3c7"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_raw_scores.csv",
+      "bytes": 7331,
+      "sha256": "23525ab5492ba4f1e78e5f6fc5d0db1be045a8dee987e998bee498e4aae89cb4"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_report.md",
+      "bytes": 15451,
+      "sha256": "0f7c5295c1d66150ce629d14510921659c07c3d98a5fbe60e6e21af734b14fa2"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_sweep_config.json",
+      "bytes": 12569,
+      "sha256": "00f49df28777ff62b8e7eb1bbc7cec3f443ac3c857bf1ac15b6b64227514fab7"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_training_curves_summary.csv",
+      "bytes": 78525,
+      "sha256": "37af4b6bb600c6c20f95867f1b04f9725980a7dabab405bce55d92fc82c8e1fa"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/mpe_uncertainty.csv",
+      "bytes": 11415,
+      "sha256": "d082e93173894270435d2617ff211f79773dd6eab850cd8b4bf36ad0341fd1dd"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/pilot_config.json",
+      "bytes": 7733,
+      "sha256": "8a68596728ae9acb9ec42f8f6df73b40ac0062fee190c9f22619aaab921e6e97"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/pilot_meta.json",
+      "bytes": 458,
+      "sha256": "1519c8a7d73926a3d0ec526843d6be32d8383aaeca65b26e62ee7726d84b8a0b"
+    },
+    {
+      "path": "docs/archives/pr4_mpe/pilot_report.md",
+      "bytes": 18390,
+      "sha256": "c23a2dc005251d278b751410ec67b17ab2bd0d691665738735e2e5c26b41a36b"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/analysis/mappo_meta.json",
+      "bytes": 264,
+      "sha256": "754f12b06d0877875d34938876b236a3399ac11753043275c0c96d4785279ef7"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/analysis/mappo_predictive.csv",
+      "bytes": 14956,
+      "sha256": "de037ff828ac7fe39040a4da4ccc32ea0a6b9b24c2f3561ce2aa57612898c3c7"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/analysis/mappo_raw_scores.csv",
+      "bytes": 7331,
+      "sha256": "23525ab5492ba4f1e78e5f6fc5d0db1be045a8dee987e998bee498e4aae89cb4"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/analysis/mappo_report.md",
+      "bytes": 15451,
+      "sha256": "0f7c5295c1d66150ce629d14510921659c07c3d98a5fbe60e6e21af734b14fa2"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/analysis/mappo_uncertainty.csv",
+      "bytes": 11415,
+      "sha256": "d082e93173894270435d2617ff211f79773dd6eab850cd8b4bf36ad0341fd1dd"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/checkpoints.csv",
+      "bytes": 4568111,
+      "sha256": "59486328ff3f95e3aa115b150d901c329fdf02ebb50a0302396ab947e4b0bf98"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/config.json",
+      "bytes": 12569,
+      "sha256": "00f49df28777ff62b8e7eb1bbc7cec3f443ac3c857bf1ac15b6b64227514fab7"
+    },
+    {
+      "path": "results/pr4_mpe_sweep/training_history.csv",
+      "bytes": 585110,
+      "sha256": "5458bc0eb4b406b8304566d69f75853e93450a3f0394610f43e0d300b0959bee"
+    },
+    {
+      "path": "results/pr4_pilot/analysis/mappo_meta.json",
+      "bytes": 458,
+      "sha256": "1519c8a7d73926a3d0ec526843d6be32d8383aaeca65b26e62ee7726d84b8a0b"
+    },
+    {
+      "path": "results/pr4_pilot/analysis/mappo_predictive.csv",
+      "bytes": 17245,
+      "sha256": "1cb32f898235399a29f8ca07b231becdede1128fa5afd7510d2539c096d74133"
+    },
+    {
+      "path": "results/pr4_pilot/analysis/mappo_raw_scores.csv",
+      "bytes": 8181,
+      "sha256": "5be76237e5bed6ac01c7039dcc6a6aacec16ee9ccba7e1e36f0c22371cb0abf8"
+    },
+    {
+      "path": "results/pr4_pilot/analysis/mappo_report.md",
+      "bytes": 18390,
+      "sha256": "c23a2dc005251d278b751410ec67b17ab2bd0d691665738735e2e5c26b41a36b"
+    },
+    {
+      "path": "results/pr4_pilot/analysis/mappo_uncertainty.csv",
+      "bytes": 15204,
+      "sha256": "16ee32fc21baec17376400671fc551c141b7e4621719d339e7331b263e254265"
+    },
+    {
+      "path": "results/pr4_pilot/checkpoints.csv",
+      "bytes": 1294604,
+      "sha256": "db247868a6c1cbb489202c72d9898bf472877ccadac8a4a1c6e48fd2738a3dd7"
+    },
+    {
+      "path": "results/pr4_pilot/config.json",
+      "bytes": 7733,
+      "sha256": "8a68596728ae9acb9ec42f8f6df73b40ac0062fee190c9f22619aaab921e6e97"
+    },
+    {
+      "path": "results/pr4_pilot/training_history.csv",
+      "bytes": 102285,
+      "sha256": "f38d9bd7b6ca1ff3798b63330b6d52aa3b419c9c27e81d91aa8bb90336401cbc"
+    }
+  ]
+}
