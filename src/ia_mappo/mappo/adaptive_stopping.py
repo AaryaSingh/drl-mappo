@@ -72,6 +72,8 @@ def run_mappo_adaptive(
     rng: jax.Array,
     *,
     raw_env: Any | None = None,
+    chunk_updates: int | None = None,
+    chunk_callback: Any | None = None,
 ) -> dict[str, Any]:
     """Run JaxMARL MAPPO with `STOP_MODE` in
     `{'fixed', 'kl_stop', 'split_peak_g1', 'kl_split_peak_g1', 'kl_split_peak_g1_noskip', 'kl_split_refit_g1_noskip'}`."""
@@ -517,13 +519,62 @@ def run_mappo_adaptive(
         }
         return next_runner_state, metrics
 
-    @jax.jit
-    def _run(key: jax.Array):
-        rstate0 = init_state(key)
-        rstate_final, metrics = jax.lax.scan(single_update, rstate0, None, cfg["NUM_UPDATES"])
-        return rstate_final, metrics
+    cb_ctx = {
+        "env": env,
+        "actor_network": actor_network,
+        "use_avail_actions": use_avail,
+        "config": cfg,
+    }
+    total_updates = int(cfg["NUM_UPDATES"])
+    if chunk_updates is None or int(chunk_updates) <= 0 or int(chunk_updates) >= total_updates:
+        @jax.jit
+        def _run(key: jax.Array):
+            rstate0 = init_state(key)
+            rstate_final, metrics = jax.lax.scan(single_update, rstate0, None, total_updates)
+            return rstate_final, metrics
 
-    rstate_final, metrics = _run(rng)
+        rstate_final, metrics = _run(rng)
+        metrics_np = jax.tree.map(np.asarray, metrics)
+        if chunk_callback is not None:
+            chunk_callback(total_updates, total_updates, rstate_final[0][0].params, metrics_np, cb_ctx)
+    else:
+        c_len = int(chunk_updates)
+        _init = jax.jit(init_state)
+
+        @jax.jit
+        def _run_chunk(rstate):
+            return jax.lax.scan(single_update, rstate, None, c_len)
+
+        rstate_final = _init(rng)
+        chunk_metrics_list: list[dict[str, np.ndarray]] = []
+        done_updates = 0
+        n_full = total_updates // c_len
+        for _ in range(n_full):
+            rstate_final, cm = _run_chunk(rstate_final)
+            cm_np = jax.tree.map(np.asarray, cm)
+            chunk_metrics_list.append(cm_np)
+            done_updates += c_len
+            if chunk_callback is not None:
+                chunk_callback(done_updates, total_updates, rstate_final[0][0].params, cm_np, cb_ctx)
+
+        rem = total_updates % c_len
+        if rem > 0:
+            @jax.jit
+            def _run_rem(rstate):
+                return jax.lax.scan(single_update, rstate, None, rem)
+
+            rstate_final, cm = _run_rem(rstate_final)
+            cm_np = jax.tree.map(np.asarray, cm)
+            chunk_metrics_list.append(cm_np)
+            done_updates += rem
+            if chunk_callback is not None:
+                chunk_callback(done_updates, total_updates, rstate_final[0][0].params, cm_np, cb_ctx)
+
+        metrics_np = {
+            k: np.concatenate([cm[k] for cm in chunk_metrics_list], axis=0)
+            for k in chunk_metrics_list[0]
+        }
+
     return {
         "config": cfg,
         "env": env,
@@ -532,7 +583,7 @@ def run_mappo_adaptive(
         "use_avail_actions": use_avail,
         "actor_params": rstate_final[0][0].params,
         "critic_params": rstate_final[0][1].params,
-        "metrics": jax.tree.map(np.asarray, metrics),
+        "metrics": metrics_np,
     }
 
 

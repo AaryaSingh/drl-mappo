@@ -85,6 +85,32 @@ ZST_METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
         },
     ),
 )
+
+# 100M-step GPU Hanabi suite: 4 core arms (normal MAPPO, KL stopping, 1x-compute hybrid, zero-tax refit)
+HANABI_100M_METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("fixed_e4", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 4, "CRITIC_EPOCHS": 4}),
+    ("kl_003", {"STOP_MODE": "kl_stop", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03}),
+    (
+        "hybrid_v125",
+        {
+            "STOP_MODE": "kl_split_peak_g1_noskip",
+            "UPDATE_EPOCHS": 8,
+            "CRITIC_EPOCHS": 4,
+            "TARGET_KL": 0.03,
+            "VAL_FRAC": 0.125,
+        },
+    ),
+    (
+        "hybrid_refit",
+        {
+            "STOP_MODE": "kl_split_refit_g1_noskip",
+            "UPDATE_EPOCHS": 8,
+            "CRITIC_EPOCHS": 4,
+            "TARGET_KL": 0.03,
+            "VAL_FRAC": 0.25,
+        },
+    ),
+)
 METHOD_NAMES: tuple[str, ...] = (
     "fixed_e4",
     "fixed_e8",
@@ -257,6 +283,67 @@ SCENARIOS: dict[str, dict[str, Any]] = {
             "MASK_INACTIVE_ACTOR_LOSS": True,
         },
     },
+    "hanabi_100m_nom": {
+        "eval_envs": 256,
+        "eval_steps": 128,
+        "chunk_updates": 153,
+        "eval_chunks": (1, 2, 5, 10),
+        "save_chunks": (1, 10),
+        "mappo": {
+            "ENV_NAME": "hanabi",
+            "NUM_ENVS": 512,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 100_270_080,
+            "FC_DIM_SIZE": 256,
+            "GRU_HIDDEN_DIM": 256,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.0005,
+            "CLIP_EPS": 0.2,
+            "ANNEAL_LR": False,
+            "MASK_INACTIVE_ACTOR_LOSS": True,
+        },
+    },
+    "hanabi_100m_stress": {
+        "eval_envs": 256,
+        "eval_steps": 128,
+        "chunk_updates": 153,
+        "eval_chunks": (1, 2, 5, 10),
+        "save_chunks": (1, 10),
+        "mappo": {
+            "ENV_NAME": "hanabi",
+            "NUM_ENVS": 512,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 100_270_080,
+            "FC_DIM_SIZE": 256,
+            "GRU_HIDDEN_DIM": 256,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.002,
+            "CLIP_EPS": 0.3,
+            "MAX_GRAD_NORM": 5.0,
+            "ANNEAL_LR": False,
+            "MASK_INACTIVE_ACTOR_LOSS": True,
+        },
+    },
+    "smoke_hanabi_100m": {
+        "eval_envs": 8,
+        "eval_steps": 128,
+        "chunk_updates": 2,
+        "eval_chunks": (1, 2),
+        "save_chunks": (1, 2),
+        "mappo": {
+            "ENV_NAME": "hanabi",
+            "NUM_ENVS": 16,
+            "NUM_STEPS": 32,
+            "TOTAL_TIMESTEPS": 2048,
+            "FC_DIM_SIZE": 32,
+            "GRU_HIDDEN_DIM": 32,
+            "NUM_MINIBATCHES": 2,
+            "LR": 0.0005,
+            "CLIP_EPS": 0.2,
+            "ANNEAL_LR": False,
+            "MASK_INACTIVE_ACTOR_LOSS": True,
+        },
+    },
     "smoke_hanabi_zst": {
         "eval_envs": 8,
         "eval_steps": 128,
@@ -322,9 +409,12 @@ PRESETS: dict[str, tuple[str, ...]] = {
     ),
     "smoke_zst": ("smoke_mpe_zst",),
     "smoke_hanabi_zst": ("smoke_hanabi_zst",),
+    "smoke_hanabi_100m": ("smoke_hanabi_100m",),
     "mpe_zst": ("mpe_spread_nom_e32", "mpe_spread_stress_e32"),
     "smax_zst": ("smax_2s3z_nom_e32", "smax_2s3z_stress_e32"),
     "hanabi_zst": ("hanabi_nom_e32", "hanabi_stress_e32"),
+    "hanabi_100m_nom": ("hanabi_100m_nom",),
+    "hanabi_100m_stress": ("hanabi_100m_stress",),
     "full_zst": (
         "mpe_spread_nom_e32",
         "mpe_spread_stress_e32",
@@ -347,7 +437,9 @@ def run_stage2_seed(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     scenario_names = PRESETS[preset]
-    if preset.endswith("_zst"):
+    if "hanabi_100m" in preset:
+        method_specs = HANABI_100M_METHOD_SPECS
+    elif preset.endswith("_zst"):
         method_specs = ZST_METHOD_SPECS
     elif preset.endswith("_hybrid"):
         method_specs = HYBRID_METHOD_SPECS
@@ -359,6 +451,9 @@ def run_stage2_seed(
     for sc_name in scenario_names:
         sc = SCENARIOS[sc_name]
         eval_seed = int(seed) * 10_007 + 999
+        chunk_updates = sc.get("chunk_updates")
+        eval_chunks = set(sc.get("eval_chunks", ()))
+        save_chunks = set(sc.get("save_chunks", ()))
         for m_name, m_overrides in method_specs:
             t_run = time.perf_counter()
             base_fn = default_hanabi_config if sc["mappo"].get("ENV_NAME") == "hanabi" else default_mpe_config
@@ -366,7 +461,86 @@ def run_stage2_seed(
             cfg.update(copy.deepcopy(m_overrides))
             cfg["SEED"] = int(seed)
 
-            out = run_mappo_adaptive(cfg, jax.random.PRNGKey(int(seed)))
+            milestones: list[dict[str, Any]] = []
+            chunk_counter = [0]
+            steps_per_update = int(cfg["NUM_ENVS"]) * int(cfg["NUM_STEPS"])
+
+            def _on_chunk(
+                done_u: int,
+                total_u: int,
+                actor_params: Any,
+                cm_np: dict[str, np.ndarray],
+                ctx: dict[str, Any],
+                _sc_name: str = sc_name,
+                _m_name: str = m_name,
+                _cfg: dict[str, Any] = cfg,
+                _sc: dict[str, Any] = sc,
+                _t_run: float = t_run,
+                _eval_seed: int = eval_seed,
+            ) -> None:
+                chunk_counter[0] += 1
+                c_idx = chunk_counter[0]
+                env_steps = done_u * steps_per_update
+                c_ret = float(np.nanmean(cm_np["mean_return"]))
+                c_ep = float(np.mean(cm_np["chosen_epoch"]))
+                c_kl = float(np.mean(cm_np["approx_kl"]))
+                c_e0 = float(np.mean(cm_np["chosen_epoch"] < 0.5))
+                elapsed = float(time.perf_counter() - _t_run)
+                print(
+                    f"  [seed={seed} {_sc_name} {_m_name} chunk={c_idx} steps={env_steps:,}/{total_u * steps_per_update:,}] "
+                    f"train_ret={c_ret:.3f} ep={c_ep:.2f} kl={c_kl:.4f} e0={100 * c_e0:.1f}% ({elapsed:.1f}s)",
+                    flush=True,
+                )
+                if c_idx in eval_chunks or done_u == total_u:
+                    m_ev = evaluate_policy_rollouts(
+                        ctx["env"],
+                        ctx["actor_network"],
+                        actor_params,
+                        num_envs=int(_sc["eval_envs"]),
+                        num_steps=int(_sc["eval_steps"]),
+                        use_avail_actions=bool(ctx["use_avail_actions"]),
+                        gru_hidden_dim=int(_cfg["GRU_HIDDEN_DIM"]),
+                        seed=_eval_seed + c_idx * 31,
+                    )
+                    m_entry = {
+                        "seed": int(seed),
+                        "scenario": _sc_name,
+                        "method": _m_name,
+                        "chunk": c_idx,
+                        "updates": int(done_u),
+                        "env_steps": int(env_steps),
+                        "eval_return_mean": m_ev["eval_return_mean"],
+                        "eval_return_se": m_ev["eval_return_se"],
+                        "eval_complete_frac": m_ev["eval_complete_frac"],
+                        "chunk_train_return": c_ret,
+                        "chunk_chosen_epoch": c_ep,
+                        "chunk_approx_kl": c_kl,
+                        "chunk_frac_e0": c_e0,
+                        "elapsed_s": elapsed,
+                    }
+                    milestones.append(m_entry)
+                    with (output_dir / "milestones_live.jsonl").open("a") as fh:
+                        fh.write(json.dumps(m_entry) + "\n")
+                    print(
+                        f"    -> milestone eval @ {env_steps:,} steps: "
+                        f"eval_ret={m_ev['eval_return_mean']:.3f} ± {m_ev['eval_return_se']:.3f} "
+                        f"(complete={100 * m_ev['eval_complete_frac']:.1f}%)",
+                        flush=True,
+                    )
+                if c_idx in save_chunks:
+                    from flax import serialization
+
+                    ckpt_dir = output_dir / "checkpoints"
+                    ckpt_dir.mkdir(parents=True, exist_ok=True)
+                    ckpt_path = ckpt_dir / f"{_sc_name}__{_m_name}__s{seed}__u{done_u}.msgpack"
+                    ckpt_path.write_bytes(serialization.to_bytes(actor_params))
+
+            out = run_mappo_adaptive(
+                cfg,
+                jax.random.PRNGKey(int(seed)),
+                chunk_updates=int(chunk_updates) if chunk_updates is not None else None,
+                chunk_callback=_on_chunk if chunk_updates is not None else None,
+            )
             ev = evaluate_policy_rollouts(
                 out["env"],
                 out["actor_network"],
@@ -402,11 +576,16 @@ def run_stage2_seed(
                 "mean_approx_kl": float(np.mean(kl_curve)),
                 "runtime_s": float(time.perf_counter() - t_run),
             }
+            if milestones:
+                rec["milestones"] = milestones
             records.append(rec)
             curves[f"{sc_name}__{m_name}__return"] = ret_curve
             curves[f"{sc_name}__{m_name}__win"] = win_curve
             curves[f"{sc_name}__{m_name}__epoch"] = ep_curve
             curves[f"{sc_name}__{m_name}__kl"] = kl_curve
+            (output_dir / "summary_partial.json").write_text(
+                json.dumps({"seed": int(seed), "preset": preset, "records": records}, indent=2) + "\n"
+            )
             print(
                 f"[seed={seed} {sc_name} {m_name}] eval_ret={rec['eval_return_mean']:.3f} "
                 f"auc={rec['auc_return']:.3f} ep={rec['mean_chosen_epoch']:.2f} "
