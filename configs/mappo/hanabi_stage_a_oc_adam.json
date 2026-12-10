@@ -1,0 +1,96 @@
+{
+  "seed": 7250,
+  "runs": [
+    {
+      "run_id": "oc_adam_arm1_std4",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_10m_adam_oc",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "final_eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "standard"
+      }
+    },
+    {
+      "run_id": "oc_adam_arm2_kl012",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_10m_adam_oc",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "final_eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "kl_early_stop",
+        "KL_LIMIT": 0.012
+      }
+    },
+    {
+      "run_id": "oc_adam_arm3_1x",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_10m_adam_oc",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "final_eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "oc_mappo",
+        "OC_ESTIMATOR": "adam_precond_heuristic",
+        "OC_COEF": 1.0,
+        "KL_LIMIT": 0.05
+      }
+    },
+    {
+      "run_id": "oc_adam_arm4_2x",
+      "baseline_preset": "jaxmarl_mappo",
+      "regime": "matched_10m_adam_oc",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "final_eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 10,
+      "checkpoint_every": 50,
+      "mappo": {
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "NUM_ENVS": 256,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 10000000,
+        "UPDATE_EPOCHS": 8,
+        "NUM_MINIBATCHES": 4,
+        "OPTIMIZER_MODE": "oc_mappo",
+        "OC_ESTIMATOR": "adam_precond_heuristic",
+        "OC_COEF": 2.0,
+        "KL_LIMIT": 0.05
+      }
+    }
+  ]
+}
