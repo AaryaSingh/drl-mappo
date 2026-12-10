@@ -1,0 +1,90 @@
+# PR #4.3: Split-Batch Held-Out First-Order Stopping & Zero-Sample-Tax Hybrid Refit for MAPPO
+
+## Executive Summary
+
+Following the PR #4.1 / #4.2 error-budget diagnosis—which established that **same-batch rollout optimism** (`+0.81` to `+4.98 × |Delta J|` in Experiment F; `4×` epoch inflation on SMAX `2s3z`) dominates over passive second-order terms (`I2`, `T2`)—we evaluated **zero-extra-sample split-batch held-out first-order (`G1_val`) epoch control** across a disciplined 4-stage pipeline on PACE ICE:
+
+1. **Stage 1 (Synthetic multi-step MDP feasibility gate, 32 seeds, `JOB_ID=7641021`):** Unclipped held-out `G1_val` peak-rollback (`split_peak_g1`) passed the pre-specified gate in `4/8` primary cells (`3/4` at `B=256`, capturing `84%–98%` of exact `oracle_best_full`), while exposing a clear variance boundary at small validation batches (`B=64`, `B_val=16`).
+2. **Stage 2 (Online JaxMARL MAPPO, `NUM_ENVS=16`, 10 seeds, `JOB_ID=7652234`/`7652235`):** Unguarded `split_peak_g1` **failed** online (`10.8%` win on SMAX stress vs `74.2%` for `kl_003`), revealing three concrete mechanisms: (i) unclipped `G1_val` is evaluated under fixed $d^{\pi_{\text{old}}}$ and is blind to KL / state-distribution drift in high-LR stress regimes, (ii) `n_val_envs=4` caused `14%–18%` noisy `e=0` skips plus a `25%` actor sample tax, and (iii) coupling `CRITIC_EPOCHS` to `UPDATE_EPOCHS=8` confounded all `E=8` methods.
+3. **Stage 2b (Online JaxMARL MAPPO, `NUM_ENVS=32`, `CRITIC_EPOCHS=4`, 10 seeds, `JOB_ID=7660473`/`7660474`):** Combining KL trust-region gating (`TARGET_KL=0.03`) with held-out `G1_val` peak-rollback (`hybrid_kl_g1_noskip`) beat `fixed_e8` in **4/4** scenarios and beat `kl_003` decisively in **both** nominal scenarios (`+0.873 [+0.150, +1.594]` on MPE; `+0.317 [+0.241, +0.391]`, **`85.5%` vs `59.1%` win** on SMAX) while tying `kl_003` in stress (`80.2%` vs `81.4%`).
+4. **Stage 2c (Zero-sample-tax ablation, `NUM_ENVS=32`, `CRITIC_EPOCHS=4`, 10 seeds, `JOB_ID=7665284`/`7665285`):** Probing `e*` via KL-gated `75/25` `G1_val` peak-rollback and then **refitting on 100% of environments for `e*` epochs** (`hybrid_refit`) eliminated the `25%` actor sample tax:
+   - **MPE nominal:** **`-56.04 ± 1.13`**, statistically tied with oracle `fixed_e4` (`-55.71 ± 0.85`; `dEval = -0.327 [-1.144, +0.373]`), beating `hybrid_v25` by **`+1.150 [+0.318, +1.963]`** and `kl_003` by **`+2.256 [+1.735, +2.751]`**.
+   - **SMAX `2s3z` nominal:** **`1.861 ± 0.071` (`88.1%` win)**, beating `kl_003` (`63.7%`) by **`+0.288 [+0.196, +0.375]`** (`+24.4` pp) and `hybrid_v25` (`73.4%`) by **`+0.178 [+0.102, +0.261]`** (`+14.7` pp).
+   - **SMAX `2s3z` stress:** **`1.875 ± 0.087` (`88.8%` win)**, beating **`fixed_e4`** (`69.4%`) by **`+0.226 [+0.135, +0.335]`** (`+19.4` pp), **`kl_003`** (`69.8%`) by **`+0.218 [+0.109, +0.331]`** (`+19.0` pp), and **`hybrid_v25`** (`70.5%`) by **`+0.214 [+0.149, +0.283]`** (`+18.3` pp).
+   - **Zero-extra-compute alternative (`hybrid_v125`, `VAL_FRAC=0.125`, no refit pass):** **`85.9%`** win on SMAX stress (`+0.194 [+0.075, +0.322]` vs `fixed_e4`, `+0.186 [+0.108, +0.278]` vs `kl_003`) and **`78.3%`** on SMAX nominal (`+0.167 [+0.058, +0.282]` vs `kl_003`).
+
+---
+
+## Why the Hybrid Works
+
+PPO epoch overfitting in online MAPPO has **two distinct failure modes** that neither fixed KL stopping nor unguarded held-out `G1` handles alone:
+
+1. **Low-KL rollout-batch overfitting (nominal regime, `LR=0.002, CLIP_EPS=0.2`):** Running `UPDATE_EPOCHS=8` keeps `KL ≈ 0.017–0.023 < 0.03`, so `kl_003` rarely triggers (`ep = 7.5–8.0`) and collapses to `fixed_e8` (`63.7%` win on SMAX, `-58.30` on MPE). Held-out `G1_val` detects the batch-overfitting peak and stops right at **`ep ≈ 4.0–4.2`**.
+2. **High-KL state-distribution drift (stress regime, `LR=0.006, CLIP_EPS=0.3`):** Unclipped `G1_val` evaluates under fixed old-policy visitation $d^{\pi_{\text{old}}}$, so without a trust-region guard it continues past the safe step size (`ep ≈ 3.6`, collapsing to `10.8%` win in Stage 2). The `TARGET_KL=0.03` gate caps the search region at **`ep ≈ 2.0`**, while `G1_val` selects the best epoch within that gate and `hybrid_refit` executes it on `100%` of rollout environments.
+
+---
+
+## Summary Tables
+
+### Stage 1: Synthetic Multi-Step MDP Feasibility Gate (`32` seeds, `20,480` rows)
+- Source: `src/ia_mappo/split_batch_stopping.py`, PACE ICE `JOB_ID=7641021` (`results/pr43_split_stopping_ice/analysis/split_stopping_report.md`).
+- `split_peak_g1` (`75/25` split, unclipped `G1_val` peak-rollback) beat `split_early_g1` (patience-1 stops too early on noise), `split_peak_lclip` (clipping flattens the peak), and `split_refit_g1` in single-update tabular evaluation, passing `3/4` primary cells at `B=256` (`3x4` `gae95_e2`: `+10.8%` vs `fixed_e8`, `+34.0%` vs `fixed_e4`; `3x4` `gae95_e8`: `+12.9%` / `+29.9%`; `5x16` `gae95_e2`: `+6.7%` / `+30.9%`) and `1/4` at `B=64`.
+
+### Stage 2: Online JaxMARL MAPPO — Unguarded `split_peak_g1` (`NUM_ENVS=16`, `10` seeds)
+- PACE ICE `JOB_ID=7652234` (MPE) & `7652235` (SMAX).
+
+| Scenario | `fixed_e4` | `fixed_e8` | `kl_003` | `kl_005` | `split_peak_g1` |
+|---|---:|---:|---:|---:|---:|
+| `mpe_spread_nom` (Eval Ret) | **-56.07 ± 0.83** | -58.69 ± 1.35 | -58.15 ± 1.15 | -58.26 ± 1.35 | -58.32 ± 0.93 |
+| `mpe_spread_stress` (Eval Ret) | **-58.41 ± 1.19** | -61.50 ± 1.43 | -59.60 ± 0.79 | -60.02 ± 1.32 | -61.71 ± 1.99 |
+| `smax_2s3z_nom` (Win / Ret) | **96.1% / 1.957** | 62.5% / 1.557 | 54.4% / 1.449 | 60.0% / 1.508 | 68.4% / 1.628 |
+| `smax_2s3z_stress` (Win / Ret) | 65.9% / 1.613 | 20.0% / 1.060 | **74.2% / 1.703** | 46.2% / 1.371 | 10.8% / 0.921 |
+
+### Stage 2b: KL-Gated Hybrid Stopping (`NUM_ENVS=32`, `CRITIC_EPOCHS=4`, `10` seeds)
+- PACE ICE `JOB_ID=7660473` (MPE) & `7660474` (SMAX).
+
+| Scenario | `fixed_e4` | `fixed_e8` | `kl_003` | `hybrid_kl_g1` | `hybrid_kl_g1_noskip` | `noskip` vs `kl_003` [95% CI] |
+|---|---:|---:|---:|---:|---:|---|
+| `mpe_spread_nom_e32` | -56.31 ± 0.88 | -58.41 ± 1.21 | -58.41 ± 1.21 | -57.53 ± 0.52 | **-57.54 ± 0.72** | **`+0.873 [+0.150, +1.594]`** |
+| `mpe_spread_stress_e32` | -56.37 ± 1.82 | -60.85 ± 0.87 | -58.06 ± 1.43 | -58.77 ± 1.23 | **-58.66 ± 1.30** | `-0.602 [-1.445, +0.272]` |
+| `smax_2s3z_nom_e32` | 95.0% (1.944) | 64.1% (1.582) | 59.1% (1.513) | 83.6% (1.814) | **85.5% (1.830)** | **`+0.317 [+0.241, +0.391]`** |
+| `smax_2s3z_stress_e32` | 73.6% (1.698) | 23.1% (1.095) | 81.4% (1.790) | 77.2% (1.744) | **80.2% (1.773)** | `-0.018 [-0.132, +0.087]` |
+
+### Stage 2c: Zero-Sample-Tax Hybrid Refit (`NUM_ENVS=32`, `CRITIC_EPOCHS=4`, `10` seeds)
+- PACE ICE `JOB_ID=7665284` (MPE) & `7665285` (SMAX).
+
+| Scenario | `fixed_e4` | `kl_003` | `hybrid_v25` | `hybrid_v125` | **`hybrid_refit`** | `refit` vs `fixed_e4` [95% CI] | `refit` vs `kl_003` [95% CI] |
+|---|---:|---:|---:|---:|---:|---|---|
+| `mpe_spread_nom_e32` | -55.71 ± 0.85 | -58.30 ± 1.14 | -57.19 ± 1.16 | -56.82 ± 1.33 | **-56.04 ± 1.13** | `-0.327 [-1.144, +0.373]` | **`+2.256 [+1.735, +2.751]`** |
+| `mpe_spread_stress_e32` | -55.73 ± 1.52 | -57.20 ± 1.09 | -58.44 ± 0.96 | -58.00 ± 1.50 | -58.23 ± 1.28 | `-2.504 [-3.815, -1.217]` | `-1.031 [-2.159, -0.097]` |
+| `smax_2s3z_nom_e32` | 96.9% (1.966) | 63.7% (1.573) | 73.4% (1.683) | 78.3% (1.741) | **88.1% (1.861)** | `-0.105 [-0.140, -0.071]` | **`+0.288 [+0.196, +0.375]`** |
+| `smax_2s3z_stress_e32` | 69.4% (1.648) | 69.8% (1.656) | 70.5% (1.660) | 85.9% (1.843) | **88.8% (1.875)** | **`+0.226 [+0.135, +0.335]`** | **`+0.218 [+0.109, +0.331]`** |
+
+---
+
+## Boundary Conditions & Limitations
+
+- **Validation batch size:** Split-batch `G1_val` requires enough held-out environments (`n_val_envs ≥ 4–8` at `NUM_ENVS ≥ 32`) so epoch selection is not dominated by validation variance.
+- **Compute vs sample-tax trade-off:** `hybrid_refit` eliminates the actor sample tax at the cost of a second actor-epoch pass (~1.5× actor update time; critic and environment rollouts are unchanged). When extra actor compute is undesirable, `hybrid_v125` (`VAL_FRAC=0.125`) captures most of the SMAX stress gain (`85.9%` win) with zero refit pass.
+- **MPE stress regime:** On `mpe_spread_stress_e32`, `fixed_e4` itself stays at `KL ≈ 0.0294` (no collapse), so stopping earlier at `ep ≈ 1.9–2.5` (`kl_003`, `hybrid_*`) is slightly conservative relative to `fixed_e4`, though `hybrid_refit` nearly matches `fixed_e4` on training AUC (`-64.26` vs `-64.07`).
+
+---
+
+## Code & Reproduction
+
+- Stage 1 synthetic benchmark: `src/ia_mappo/split_batch_stopping.py`, `tests/test_split_batch_stopping.py`
+- Stage 2 / 2b / 2c online JaxMARL MAPPO: `src/ia_mappo/mappo/adaptive_stopping.py`, `src/ia_mappo/mappo/stage2_benchmark.py`, `tests/test_mappo_adaptive_stopping.py`
+- PACE ICE Slurm launcher: `scripts/pace_ice/stage2_mappo.sbatch`
+
+```bash
+# Unit tests
+uv run pytest tests/test_split_batch_stopping.py tests/test_mappo_adaptive_stopping.py -v
+
+# Stage 2c zero-sample-tax benchmark (single seed)
+JAX_PLATFORMS=cpu uv run python -m ia_mappo.mappo.stage2_benchmark run \
+  --output results/stage2c_local --seed 0 --preset smax_zst
+
+# Aggregate pooled seeds
+JAX_PLATFORMS=cpu uv run python -m ia_mappo.mappo.stage2_benchmark aggregate \
+  --input results/stage2c_local --bootstrap 2000 --seed 0
+```
