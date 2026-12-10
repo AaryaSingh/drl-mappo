@@ -7,11 +7,13 @@ Following the PR #4.1 / #4.2 error-budget diagnosis—which established that **s
 1. **Stage 1 (Synthetic multi-step MDP feasibility gate, 32 seeds, `JOB_ID=7641021`):** Unclipped held-out `G1_val` peak-rollback (`split_peak_g1`) passed the pre-specified gate in `4/8` primary cells (`3/4` at `B=256`, capturing `84%–98%` of exact `oracle_best_full`), while exposing a clear variance boundary at small validation batches (`B=64`, `B_val=16`).
 2. **Stage 2 (Online JaxMARL MAPPO, `NUM_ENVS=16`, 10 seeds, `JOB_ID=7652234`/`7652235`):** Unguarded `split_peak_g1` **failed** online (`10.8%` win on SMAX stress vs `74.2%` for `kl_003`), revealing three concrete mechanisms: (i) unclipped `G1_val` is evaluated under fixed $d^{\pi_{\text{old}}}$ and is blind to KL / state-distribution drift in high-LR stress regimes, (ii) `n_val_envs=4` caused `14%–18%` noisy `e=0` skips plus a `25%` actor sample tax, and (iii) coupling `CRITIC_EPOCHS` to `UPDATE_EPOCHS=8` confounded all `E=8` methods.
 3. **Stage 2b (Online JaxMARL MAPPO, `NUM_ENVS=32`, `CRITIC_EPOCHS=4`, 10 seeds, `JOB_ID=7660473`/`7660474`):** Combining KL trust-region gating (`TARGET_KL=0.03`) with held-out `G1_val` peak-rollback (`hybrid_kl_g1_noskip`) beat `fixed_e8` in **4/4** scenarios and beat `kl_003` decisively in **both** nominal scenarios (`+0.873 [+0.150, +1.594]` on MPE; `+0.317 [+0.241, +0.391]`, **`85.5%` vs `59.1%` win** on SMAX) while tying `kl_003` in stress (`80.2%` vs `81.4%`).
-4. **Stage 2c (Zero-sample-tax ablation, `NUM_ENVS=32`, `CRITIC_EPOCHS=4`, 10 seeds, `JOB_ID=7665284`/`7665285`):** Probing `e*` via KL-gated `75/25` `G1_val` peak-rollback and then **refitting on 100% of environments for `e*` epochs** (`hybrid_refit`) eliminated the `25%` actor sample tax:
+4. **Stage 2c (Zero-sample-tax ablation across MPE, SMAX `2s3z`, and 2-player Hanabi, `NUM_ENVS=32`, `CRITIC_EPOCHS=4`, 10 seeds, `JOB_ID=7665284`/`7665285`/`7669053`):** Probing `e*` via KL-gated `75/25` `G1_val` peak-rollback and then **refitting on 100% of environments for `e*` epochs** (`hybrid_refit`) eliminated the `25%` actor sample tax:
    - **MPE nominal:** **`-56.04 ± 1.13`**, statistically tied with oracle `fixed_e4` (`-55.71 ± 0.85`; `dEval = -0.327 [-1.144, +0.373]`), beating `hybrid_v25` by **`+1.150 [+0.318, +1.963]`** and `kl_003` by **`+2.256 [+1.735, +2.751]`**.
    - **SMAX `2s3z` nominal:** **`1.861 ± 0.071` (`88.1%` win)**, beating `kl_003` (`63.7%`) by **`+0.288 [+0.196, +0.375]`** (`+24.4` pp) and `hybrid_v25` (`73.4%`) by **`+0.178 [+0.102, +0.261]`** (`+14.7` pp).
    - **SMAX `2s3z` stress:** **`1.875 ± 0.087` (`88.8%` win)**, beating **`fixed_e4`** (`69.4%`) by **`+0.226 [+0.135, +0.335]`** (`+19.4` pp), **`kl_003`** (`69.8%`) by **`+0.218 [+0.109, +0.331]`** (`+19.0` pp), and **`hybrid_v25`** (`70.5%`) by **`+0.214 [+0.149, +0.283]`** (`+18.3` pp).
-   - **Zero-extra-compute alternative (`hybrid_v125`, `VAL_FRAC=0.125`, no refit pass):** **`85.9%`** win on SMAX stress (`+0.194 [+0.075, +0.322]` vs `fixed_e4`, `+0.186 [+0.108, +0.278]` vs `kl_003`) and **`78.3%`** on SMAX nominal (`+0.167 [+0.058, +0.282]` vs `kl_003`).
+   - **2-player Hanabi nominal (`hanabi_nom_e32`, `MASK_INACTIVE_ACTOR_LOSS=True`):** **`3.602 ± 0.210`** (Train AUC **`2.895`**), automatically selecting `3.96` epochs (`KL=0.0135`), matching `fixed_e4` on Eval Return (`+0.008 [-0.230, +0.242]`) while statistically beating **every** baseline on Train AUC (`+0.103 [+0.020, +0.203]` vs `fixed_e4`, `+0.050 [+0.025, +0.072]` vs `kl_003`, `+0.166 [+0.092, +0.242]` vs `hybrid_v25`).
+   - **2-player Hanabi stress (`hanabi_stress_e32`, `LR=2e-3`, `MAX_GRAD_NORM=5.0`):** `fixed_e4` degrades (`3.406`, `KL=0.1215`); every adaptive method beats `fixed_e4` with 95% CIs strictly above 0 (`kl_003`: `+0.272`, `hybrid_v125`: `+0.237`, `hybrid_v25`: `+0.191`, `hybrid_refit`: `+0.152`), and all four adaptive methods tie on final Eval Return (`hybrid_v125` vs `kl_003`: `-0.034 [-0.272, +0.216]`).
+   - **Zero-extra-compute alternative (`hybrid_v125`, `VAL_FRAC=0.125`, no refit pass):** **`85.9%`** win on SMAX stress (`+0.194 [+0.075, +0.322]` vs `fixed_e4`, `+0.186 [+0.108, +0.278]` vs `kl_003`), **`78.3%`** on SMAX nominal, and **`3.644`** on Hanabi stress (`+0.237 [+0.136, +0.355]` vs `fixed_e4`).
 
 ---
 
@@ -51,7 +53,7 @@ PPO epoch overfitting in online MAPPO has **two distinct failure modes** that ne
 | `smax_2s3z_stress_e32` | 73.6% (1.698) | 23.1% (1.095) | 81.4% (1.790) | 77.2% (1.744) | **80.2% (1.773)** | `-0.018 [-0.132, +0.087]` |
 
 ### Stage 2c: Zero-Sample-Tax Hybrid Refit (`NUM_ENVS=32`, `CRITIC_EPOCHS=4`, `10` seeds)
-- PACE ICE `JOB_ID=7665284` (MPE) & `7665285` (SMAX).
+- PACE ICE `JOB_ID=7665284` (MPE), `7665285` (SMAX `2s3z`), & `7669053` (2-player Hanabi, 1M env steps, `MASK_INACTIVE_ACTOR_LOSS=True`).
 
 | Scenario | `fixed_e4` | `kl_003` | `hybrid_v25` | `hybrid_v125` | **`hybrid_refit`** | `refit` vs `fixed_e4` [95% CI] | `refit` vs `kl_003` [95% CI] |
 |---|---:|---:|---:|---:|---:|---|---|
@@ -59,13 +61,16 @@ PPO epoch overfitting in online MAPPO has **two distinct failure modes** that ne
 | `mpe_spread_stress_e32` | -55.73 ± 1.52 | -57.20 ± 1.09 | -58.44 ± 0.96 | -58.00 ± 1.50 | -58.23 ± 1.28 | `-2.504 [-3.815, -1.217]` | `-1.031 [-2.159, -0.097]` |
 | `smax_2s3z_nom_e32` | 96.9% (1.966) | 63.7% (1.573) | 73.4% (1.683) | 78.3% (1.741) | **88.1% (1.861)** | `-0.105 [-0.140, -0.071]` | **`+0.288 [+0.196, +0.375]`** |
 | `smax_2s3z_stress_e32` | 69.4% (1.648) | 69.8% (1.656) | 70.5% (1.660) | 85.9% (1.843) | **88.8% (1.875)** | **`+0.226 [+0.135, +0.335]`** | **`+0.218 [+0.109, +0.331]`** |
+| `hanabi_nom_e32` (Ret / AUC) | 3.594 / 2.793 | 3.445 / 2.846 | 3.480 / 2.730 | 3.489 / 2.849 | **3.602 / 2.895** | `+0.008 [-0.230, +0.242]` | `+0.156 [-0.023, +0.316]` |
+| `hanabi_stress_e32` (Ret / AUC) | 3.406 / 2.946 | **3.678 / 3.118** | 3.597 / 2.927 | 3.644 / 2.964 | 3.558 / 2.981 | **`+0.152 [+0.062, +0.258]`** | `-0.120 [-0.277, +0.017]` |
 
 ---
 
 ## Boundary Conditions & Limitations
 
 - **Validation batch size:** Split-batch `G1_val` requires enough held-out environments (`n_val_envs ≥ 4–8` at `NUM_ENVS ≥ 32`) so epoch selection is not dominated by validation variance.
-- **Compute vs sample-tax trade-off:** `hybrid_refit` eliminates the actor sample tax at the cost of a second actor-epoch pass (~1.5× actor update time; critic and environment rollouts are unchanged). When extra actor compute is undesirable, `hybrid_v125` (`VAL_FRAC=0.125`) captures most of the SMAX stress gain (`85.9%` win) with zero refit pass.
+- **Compute vs sample-tax trade-off:** `hybrid_refit` eliminates the actor sample tax at the cost of a second actor-epoch pass (~1.5× actor update time; critic and environment rollouts are unchanged). When extra actor compute is undesirable, `hybrid_v125` (`VAL_FRAC=0.125`) captures most of the SMAX stress gain (`85.9%` win) and ties `kl_003` on Hanabi stress (`3.644` vs `3.678`) with zero refit pass.
+- **Double KL guard in high-variance turn-based stress (`hanabi_stress_e32`):** Because `hybrid_refit` applies the KL guard during both the 75%-batch probe and the 100%-batch refit—and Hanabi's active-player mask halves the effective actor batch size—it trips `e=0` slightly more often in stress (`4.4%` vs `1.6%` for `kl_003`; `ep=1.34` vs `1.71`), giving `kl_003` a modest stress Train AUC edge (`3.118` vs `2.981`) while final Eval Returns remain statistically tied.
 - **MPE stress regime:** On `mpe_spread_stress_e32`, `fixed_e4` itself stays at `KL ≈ 0.0294` (no collapse), so stopping earlier at `ep ≈ 1.9–2.5` (`kl_003`, `hybrid_*`) is slightly conservative relative to `fixed_e4`, though `hybrid_refit` nearly matches `fixed_e4` on training AUC (`-64.26` vs `-64.07`).
 
 ---
@@ -73,16 +78,16 @@ PPO epoch overfitting in online MAPPO has **two distinct failure modes** that ne
 ## Code & Reproduction
 
 - Stage 1 synthetic benchmark: `src/ia_mappo/split_batch_stopping.py`, `tests/test_split_batch_stopping.py`
-- Stage 2 / 2b / 2c online JaxMARL MAPPO: `src/ia_mappo/mappo/adaptive_stopping.py`, `src/ia_mappo/mappo/stage2_benchmark.py`, `tests/test_mappo_adaptive_stopping.py`
+- Stage 2 / 2b / 2c online JaxMARL MAPPO (MPE, SMAX `2s3z`, 2-player Hanabi): `src/ia_mappo/mappo/adaptive_stopping.py`, `src/ia_mappo/mappo/stage2_benchmark.py`, `tests/test_mappo_adaptive_stopping.py`
 - PACE ICE Slurm launcher: `scripts/pace_ice/stage2_mappo.sbatch`
 
 ```bash
 # Unit tests
 uv run pytest tests/test_split_batch_stopping.py tests/test_mappo_adaptive_stopping.py -v
 
-# Stage 2c zero-sample-tax benchmark (single seed)
+# Stage 2c zero-sample-tax benchmark (single seed; presets: mpe_zst, smax_zst, hanabi_zst)
 JAX_PLATFORMS=cpu uv run python -m ia_mappo.mappo.stage2_benchmark run \
-  --output results/stage2c_local --seed 0 --preset smax_zst
+  --output results/stage2c_local --seed 0 --preset hanabi_zst
 
 # Aggregate pooled seeds
 JAX_PLATFORMS=cpu uv run python -m ia_mappo.mappo.stage2_benchmark aggregate \
