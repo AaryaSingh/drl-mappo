@@ -23,7 +23,7 @@ import jax
 import numpy as np
 
 from .adaptive_stopping import evaluate_policy_rollouts, run_mappo_adaptive
-from .baseline import default_mpe_config
+from .baseline import default_hanabi_config, default_mpe_config
 
 METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("fixed_e4", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 4}),
@@ -223,6 +223,57 @@ SCENARIOS: dict[str, dict[str, Any]] = {
             "CLIP_EPS": 0.3,
         },
     },
+    "hanabi_nom_e32": {
+        "eval_envs": 64,
+        "eval_steps": 128,
+        "mappo": {
+            "ENV_NAME": "hanabi",
+            "NUM_ENVS": 32,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 1_048_576,
+            "FC_DIM_SIZE": 128,
+            "GRU_HIDDEN_DIM": 128,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.0005,
+            "CLIP_EPS": 0.2,
+            "ANNEAL_LR": False,
+            "MASK_INACTIVE_ACTOR_LOSS": True,
+        },
+    },
+    "hanabi_stress_e32": {
+        "eval_envs": 64,
+        "eval_steps": 128,
+        "mappo": {
+            "ENV_NAME": "hanabi",
+            "NUM_ENVS": 32,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 1_048_576,
+            "FC_DIM_SIZE": 128,
+            "GRU_HIDDEN_DIM": 128,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.002,
+            "CLIP_EPS": 0.3,
+            "ANNEAL_LR": False,
+            "MASK_INACTIVE_ACTOR_LOSS": True,
+        },
+    },
+    "smoke_hanabi_zst": {
+        "eval_envs": 8,
+        "eval_steps": 128,
+        "mappo": {
+            "ENV_NAME": "hanabi",
+            "NUM_ENVS": 16,
+            "NUM_STEPS": 32,
+            "TOTAL_TIMESTEPS": 1024,
+            "FC_DIM_SIZE": 32,
+            "GRU_HIDDEN_DIM": 32,
+            "NUM_MINIBATCHES": 2,
+            "LR": 0.0005,
+            "CLIP_EPS": 0.2,
+            "ANNEAL_LR": False,
+            "MASK_INACTIVE_ACTOR_LOSS": True,
+        },
+    },
     "smoke_mpe": {
         "eval_envs": 8,
         "eval_steps": 32,
@@ -270,8 +321,10 @@ PRESETS: dict[str, tuple[str, ...]] = {
         "smax_2s3z_stress_e32",
     ),
     "smoke_zst": ("smoke_mpe_zst",),
+    "smoke_hanabi_zst": ("smoke_hanabi_zst",),
     "mpe_zst": ("mpe_spread_nom_e32", "mpe_spread_stress_e32"),
     "smax_zst": ("smax_2s3z_nom_e32", "smax_2s3z_stress_e32"),
+    "hanabi_zst": ("hanabi_nom_e32", "hanabi_stress_e32"),
     "full_zst": (
         "mpe_spread_nom_e32",
         "mpe_spread_stress_e32",
@@ -308,7 +361,8 @@ def run_stage2_seed(
         eval_seed = int(seed) * 10_007 + 999
         for m_name, m_overrides in method_specs:
             t_run = time.perf_counter()
-            cfg = default_mpe_config(**copy.deepcopy(sc["mappo"]))
+            base_fn = default_hanabi_config if sc["mappo"].get("ENV_NAME") == "hanabi" else default_mpe_config
+            cfg = base_fn(**copy.deepcopy(sc["mappo"]))
             cfg.update(copy.deepcopy(m_overrides))
             cfg["SEED"] = int(seed)
 

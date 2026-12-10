@@ -121,7 +121,8 @@ def run_mappo_adaptive(
         n_train_actors = num_actors
 
     action_dim = int(env.action_space(env.agents[0]).n)
-    obs_dim = int(env.observation_space(env.agents[0]).shape[0])
+    _obs_shape = env.observation_space(env.agents[0]).shape
+    obs_dim = int(_obs_shape[0]) if isinstance(_obs_shape, tuple) else int(_obs_shape)
     world_dim = env.world_state_size()
     actor_network = ActorRNN(action_dim, config=cfg)
     critic_network = CriticRNN(config=cfg)
@@ -216,13 +217,26 @@ def run_mappo_adaptive(
             log_prob = pi.log_prob(tb_mb.action)
             logratio = log_prob - tb_mb.log_prob
             ratio = jnp.exp(logratio)
-            gae_norm = (adv_mb - adv_mb.mean()) / (adv_mb.std() + 1e-8)
-            loss_a1 = ratio * gae_norm
-            loss_a2 = jnp.clip(ratio, 1.0 - cfg["CLIP_EPS_EFF"], 1.0 + cfg["CLIP_EPS_EFF"]) * gae_norm
-            loss_actor = -jnp.minimum(loss_a1, loss_a2).mean()
-            entropy = pi.entropy().mean()
-            approx_kl = ((ratio - 1.0) - logratio).mean()
-            clip_frac = jnp.mean(jnp.abs(ratio - 1.0) > cfg["CLIP_EPS_EFF"])
+            if cfg.get("MASK_INACTIVE_ACTOR_LOSS", False):
+                act_f = tb_mb.active.astype(jnp.float32)
+                act_sum = jnp.maximum(jnp.sum(act_f), 1.0)
+                gae_mean = jnp.sum(adv_mb * act_f) / act_sum
+                gae_var = jnp.sum(jnp.square(adv_mb - gae_mean) * act_f) / act_sum
+                gae_norm = (adv_mb - gae_mean) / (jnp.sqrt(gae_var) + 1e-8)
+                loss_a1 = ratio * gae_norm
+                loss_a2 = jnp.clip(ratio, 1.0 - cfg["CLIP_EPS_EFF"], 1.0 + cfg["CLIP_EPS_EFF"]) * gae_norm
+                loss_actor = -jnp.sum(jnp.minimum(loss_a1, loss_a2) * act_f) / act_sum
+                entropy = jnp.sum(pi.entropy() * act_f) / act_sum
+                approx_kl = jnp.sum(((ratio - 1.0) - logratio) * act_f) / act_sum
+                clip_frac = jnp.sum((jnp.abs(ratio - 1.0) > cfg["CLIP_EPS_EFF"]).astype(jnp.float32) * act_f) / act_sum
+            else:
+                gae_norm = (adv_mb - adv_mb.mean()) / (adv_mb.std() + 1e-8)
+                loss_a1 = ratio * gae_norm
+                loss_a2 = jnp.clip(ratio, 1.0 - cfg["CLIP_EPS_EFF"], 1.0 + cfg["CLIP_EPS_EFF"]) * gae_norm
+                loss_actor = -jnp.minimum(loss_a1, loss_a2).mean()
+                entropy = pi.entropy().mean()
+                approx_kl = ((ratio - 1.0) - logratio).mean()
+                clip_frac = jnp.mean(jnp.abs(ratio - 1.0) > cfg["CLIP_EPS_EFF"])
             return loss_actor - cfg["ENT_COEF"] * entropy, (loss_actor, entropy, approx_kl, clip_frac)
 
         (_, a_aux), a_grads = jax.value_and_grad(_actor_loss_fn, has_aux=True)(actor_ts.params)
