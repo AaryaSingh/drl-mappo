@@ -13,7 +13,7 @@
       "mappo": {
         "ENV_NAME": "HeuristicEnemySMAX",
         "ENV_KWARGS": {"map_name": "2s3z"},
-        "ACTOR_ARCH": "rnn",
+        "ACTOR_ARCH": "gru",
         "FC_DIM_SIZE": 128,
         "GRU_HIDDEN_DIM": 128,
         "SHARE_ACTOR_PARAMS": true,
@@ -39,7 +39,7 @@
       "mappo": {
         "ENV_NAME": "HeuristicEnemySMAX",
         "ENV_KWARGS": {"map_name": "2s3z"},
-        "ACTOR_ARCH": "rnn",
+        "ACTOR_ARCH": "gru",
         "FC_DIM_SIZE": 128,
         "GRU_HIDDEN_DIM": 128,
         "SHARE_ACTOR_PARAMS": true,
