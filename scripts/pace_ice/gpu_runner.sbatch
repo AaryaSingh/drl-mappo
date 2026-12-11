@@ -50,7 +50,7 @@ case "$MODE" in
     ;;
   neural_oc)
     CONFIG="${CONFIG:?}"
-    .venv/bin/python -m ia_mappo.mappo.neural_oc_runner --config "$CONFIG" --output "$RUN_DIR/raw" --analysis-output "$RUN_DIR/analysis"
+    .venv/bin/python -m ia_mappo.mappo.neural_oc_runner --config "$CONFIG" --output-dir "$RUN_DIR"
     ;;
   hanabi)
     CONFIG="${CONFIG:?}"
