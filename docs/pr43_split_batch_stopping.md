@@ -64,13 +64,27 @@ PPO epoch overfitting in online MAPPO has **two distinct failure modes** that ne
 | `hanabi_nom_e32` (Ret / AUC) | 3.594 / 2.793 | 3.445 / 2.846 | 3.480 / 2.730 | 3.489 / 2.849 | **3.602 / 2.895** | `+0.008 [-0.230, +0.242]` | `+0.156 [-0.023, +0.316]` |
 | `hanabi_stress_e32` (Ret / AUC) | 3.406 / 2.946 | **3.678 / 3.118** | 3.597 / 2.927 | 3.644 / 2.964 | 3.558 / 2.981 | **`+0.152 [+0.062, +0.258]`** | `-0.120 [-0.277, +0.017]` |
 
+### Stage 2d: 100M-Step GPU Hanabi Scaling Study (`width=256`, `NUM_ENVS=512`, `CRITIC_EPOCHS=4`)
+- PACE ICE GPU `JOB_ID=7679085` (Nominal, `n=3` seeds) & `7679086` (Stress, `n=2` seeds; `H200` / `RTX 6000` / `V100`, `100,270,080` env steps, `ANNEAL_LR=False`, `eval_envs=256`, milestone evals at `10M / 20M / 50M / 100M`).
+
+| Scenario | Method | 10M | 20M | 50M | **100M Eval (mean ± std)** | Train AUC | Chosen Epoch | `e=0` Skip | `dEval` vs `kl_003` [95% CI] |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `hanabi_100m_nom` (`n=3`) | `fixed_e4` | 6.29 | 10.16 | 13.40 | **16.92 ± 1.24** | 12.45 | 4.00 | 0.0% | `+1.55 [+0.76, +2.10]` |
+| `hanabi_100m_nom` (`n=3`) | `kl_003` | 4.83 | 7.11 | 12.47 | 15.37 ± 1.04 | 11.04 | 5.33 | 0.0% | `+0.00 [+0.00, +0.00]` |
+| `hanabi_100m_nom` (`n=3`) | **`hybrid_v125`** | 5.31 | 7.04 | 12.58 | **16.01 ± 0.76** | 11.19 | 4.00 | 0.0% | **`+0.64 [+0.12, +1.17]`** |
+| `hanabi_100m_nom` (`n=3`) | `hybrid_refit` | 5.60 | 8.57 | 13.04 | 15.32 ± 0.38 | 11.68 | 3.77 | 0.0% | `-0.05 [-1.13, +1.54]` |
+| `hanabi_100m_stress` (`n=2`) | `fixed_e4` | 6.39 | 9.40 | 12.71 | **14.91 ± 0.30** | 11.68 | 4.00 | 0.0% | `+5.40 [+5.09, +5.70]` |
+| `hanabi_100m_stress` (`n=2`) | `kl_003` | 6.79 | 9.52 | 9.53 | 9.51 ± 0.13 | 8.88 | 0.38 | 79.8% | `+0.00 [+0.00, +0.00]` |
+| `hanabi_100m_stress` (`n=2`) | **`hybrid_v125`** | 4.70 | 5.93 | 9.98 | **14.02 ± 0.23** | 9.93 | 0.98 | 44.0% | **`+4.51 [+4.26, +4.76]`** |
+| `hanabi_100m_stress` (`n=2`) | `hybrid_refit` | 6.92 | 9.74 | 11.56 | 11.76 ± 2.81 | 10.61 | 0.62 | 57.1% | **`+2.26 [+0.18, +4.33]`** |
+
 ---
 
 ## Boundary Conditions & Limitations
 
 - **Validation batch size:** Split-batch `G1_val` requires enough held-out environments (`n_val_envs ≥ 4–8` at `NUM_ENVS ≥ 32`) so epoch selection is not dominated by validation variance.
-- **Compute vs sample-tax trade-off:** `hybrid_refit` eliminates the actor sample tax at the cost of a second actor-epoch pass (~1.5× actor update time; critic and environment rollouts are unchanged). When extra actor compute is undesirable, `hybrid_v125` (`VAL_FRAC=0.125`) captures most of the SMAX stress gain (`85.9%` win) and ties `kl_003` on Hanabi stress (`3.644` vs `3.678`) with zero refit pass.
-- **Double KL guard in high-variance turn-based stress (`hanabi_stress_e32`):** Because `hybrid_refit` applies the KL guard during both the 75%-batch probe and the 100%-batch refit—and Hanabi's active-player mask halves the effective actor batch size—it trips `e=0` slightly more often in stress (`4.4%` vs `1.6%` for `kl_003`; `ep=1.34` vs `1.71`), giving `kl_003` a modest stress Train AUC edge (`3.118` vs `2.981`) while final Eval Returns remain statistically tied.
+- **Compute vs sample-tax trade-off:** `hybrid_refit` eliminates the actor sample tax at the cost of a second actor-epoch pass (~1.5× actor update time; critic and environment rollouts are unchanged). When extra actor compute is undesirable—or at large `NUM_ENVS=512` scale—`hybrid_v125` (`VAL_FRAC=0.125`) is the stronger, simpler adaptive choice: it beats `kl_003` on **5/5** 100M Hanabi seeds (`+0.64` nom, `+4.51` stress) and captures `85.9%` win on SMAX stress with zero refit pass.
+- **Large-batch (`NUM_ENVS=512`) & unannealed high-LR KL freezing (`hanabi_100m_stress`):** At `NUM_ENVS=512` (`65k` steps/update), rollout-batch variance is low enough that hand-tuned `fixed_e4` does not overfit (`16.92` nom, `14.91` stress, leading `hybrid_v125` by `~0.9` pts). Conversely, with `ANNEAL_LR=False` and `LR=2e-3`, once the policy sharpens, even epoch 1 exceeds a fixed `TARGET_KL=0.03` threshold—causing `kl_003` to freeze (`e=0` skip `79.8%`, flat at `9.51` from 20M–100M) and hurting `hybrid_refit`'s double KL check (`e=0` skip `57.1%`, `11.76`), whereas `hybrid_v125` remains resilient (`14.02`).
 - **MPE stress regime:** On `mpe_spread_stress_e32`, `fixed_e4` itself stays at `KL ≈ 0.0294` (no collapse), so stopping earlier at `ep ≈ 1.9–2.5` (`kl_003`, `hybrid_*`) is slightly conservative relative to `fixed_e4`, though `hybrid_refit` nearly matches `fixed_e4` on training AUC (`-64.26` vs `-64.07`).
 
 ---
@@ -78,14 +92,14 @@ PPO epoch overfitting in online MAPPO has **two distinct failure modes** that ne
 ## Code & Reproduction
 
 - Stage 1 synthetic benchmark: `src/ia_mappo/split_batch_stopping.py`, `tests/test_split_batch_stopping.py`
-- Stage 2 / 2b / 2c online JaxMARL MAPPO (MPE, SMAX `2s3z`, 2-player Hanabi): `src/ia_mappo/mappo/adaptive_stopping.py`, `src/ia_mappo/mappo/stage2_benchmark.py`, `tests/test_mappo_adaptive_stopping.py`
-- PACE ICE Slurm launcher: `scripts/pace_ice/stage2_mappo.sbatch`
+- Stage 2 / 2b / 2c / 2d online JaxMARL MAPPO (MPE, SMAX `2s3z`, 2-player Hanabi): `src/ia_mappo/mappo/adaptive_stopping.py`, `src/ia_mappo/mappo/stage2_benchmark.py`, `tests/test_mappo_adaptive_stopping.py`
+- PACE ICE Slurm launchers: `scripts/pace_ice/stage2_mappo.sbatch` (CPU), `scripts/pace_ice/stage2_mappo_gpu.sbatch` (GPU)
 
 ```bash
 # Unit tests
 uv run pytest tests/test_split_batch_stopping.py tests/test_mappo_adaptive_stopping.py -v
 
-# Stage 2c zero-sample-tax benchmark (single seed; presets: mpe_zst, smax_zst, hanabi_zst)
+# Stage 2c/2d benchmark (presets: mpe_zst, smax_zst, hanabi_zst, hanabi_100m_nom, hanabi_100m_stress)
 JAX_PLATFORMS=cpu uv run python -m ia_mappo.mappo.stage2_benchmark run \
   --output results/stage2c_local --seed 0 --preset hanabi_zst
 
