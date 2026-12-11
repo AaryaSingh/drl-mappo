@@ -384,11 +384,11 @@ def prepare_mappo_env(config: dict[str, Any], raw_env: Any | None = None) -> tup
     cfg["NUM_AGENTS"] = env.num_agents
     cfg["NUM_ACTORS"] = env.num_agents * cfg["NUM_ENVS"]
     opt_mode = str(cfg.get("OPTIMIZER_MODE", "standard"))
-    if opt_mode not in {"standard", "kl_early_stop", "heldout_g1", "oc_mappo"}:
+    if opt_mode not in {"standard", "kl_early_stop", "heldout_g1", "validation_placebo", "oc_mappo"}:
         raise ValueError(f"Unsupported OPTIMIZER_MODE '{opt_mode}'")
     val_envs = (
         int(cfg.get("VAL_ENVS", 0)) or max(4, int(cfg["NUM_ENVS"]) // 4)
-        if opt_mode == "heldout_g1"
+        if opt_mode in {"heldout_g1", "validation_placebo"}
         else 0
     )
     cfg["VAL_ENVS"] = val_envs
@@ -763,7 +763,7 @@ def _build_mappo_components(
             if opt_mode == "kl_early_stop":
                 est_opt = jnp.zeros_like(train_gains)
                 scores = train_gains
-            elif opt_mode == "heldout_g1":
+            elif opt_mode in {"heldout_g1", "validation_placebo"}:
                 val_envs = int(cfg["VAL_ENVS"])
                 val_actors = env.num_agents * val_envs
                 post_rng, rng_val_reset, rng_val_roll = jax.random.split(post_rng, 3)
@@ -910,7 +910,12 @@ def _build_mappo_components(
             admissible = (train_kls <= float(cfg.get("KL_LIMIT", 0.05))) | (
                 jnp.arange(cfg["UPDATE_EPOCHS"] + 1) == 0
             )
-            best_k = jnp.argmax(jnp.where(admissible, scores, -1e9))
+            if opt_mode == "validation_placebo":
+                # Spend the same validation rollout budget as heldout_g1, but keep the
+                # final PPO epoch so the arm controls for validation cost alone.
+                best_k = jnp.asarray(cfg["UPDATE_EPOCHS"], dtype=jnp.int32)
+            else:
+                best_k = jnp.argmax(jnp.where(admissible, scores, -1e9))
             sel_params = jax.tree.map(lambda x: x[best_k], all_actor_params)
             sel_opt = jax.tree.map(lambda x: x[best_k], all_actor_opt_states)
             sel_step = all_actor_steps[best_k]

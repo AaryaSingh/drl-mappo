@@ -160,7 +160,11 @@ def run_passive_mappo_experiment(config_spec: dict[str, Any], output_dir: Path) 
                 old_p = aux["old_actor_params"]
                 old_c = aux["old_critic_params"]
                 prev_p = old_p
-                diag_seed_base, eval_seed_base = derive_stream_seeds(base_seed, run_idx, s_val, u_step)
+                # A shared pairing_group plus the diagnostic ordinal gives paired arms
+                # identical Stream B/C keys even when their update counts differ.
+                pairing_group = int(run_cfg.get("pairing_group", run_idx))
+                diag_ordinal = diag_updates_arr.index(u_step)
+                diag_seed_base, eval_seed_base = derive_stream_seeds(base_seed, pairing_group, s_val, diag_ordinal)
                 n_ep = int(cfg_ctx["UPDATE_EPOCHS"])
 
                 # Cache old-policy logits on the training batch once across all actor epochs
@@ -349,6 +353,8 @@ def run_passive_mappo_experiment(config_spec: dict[str, Any], output_dir: Path) 
                 "regime": regime,
                 "env_name": str(out_run["config"]["ENV_NAME"]),
                 "num_updates": int(out_run["config"]["NUM_UPDATES"]),
+                "total_env_steps": int(out_run["config"]["NUM_UPDATES"] * out_run["config"]["ENV_STEPS_PER_UPDATE"]),
+                "wall_s": float(out_run["history"][-1]["wall_s"]),
                 "final_mean_returned_episode_return": out_run["history"][-1]["mean_returned_episode_return"],
                 "n_diagnostic_updates": len(diag_updates),
             })
