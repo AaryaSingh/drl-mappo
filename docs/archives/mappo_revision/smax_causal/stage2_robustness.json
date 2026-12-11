@@ -1,0 +1,112 @@
+[
+  {
+    "method": "fixed_e2",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.961328125,
+    "worst_case": 0.95390625,
+    "q25": 0.9576171874999999,
+    "mean_gap_vs_best_fixed": 0.0,
+    "worst_gap_vs_best_fixed": 0.0
+  },
+  {
+    "method": "fixed_e4",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.8402343750000001,
+    "worst_case": 0.72421875,
+    "q25": 0.7822265625,
+    "mean_gap_vs_best_fixed": -0.12109374999999994,
+    "worst_gap_vs_best_fixed": -0.22968749999999993
+  },
+  {
+    "method": "split_rand_uniform",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.505078125,
+    "worst_case": 0.30078125,
+    "q25": 0.4029296875,
+    "mean_gap_vs_best_fixed": -0.45625,
+    "worst_gap_vs_best_fixed": -0.653125
+  },
+  {
+    "method": "split_kl_rand_uniform",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.723828125,
+    "worst_case": 0.696875,
+    "q25": 0.7103515625,
+    "mean_gap_vs_best_fixed": -0.2375,
+    "worst_gap_vs_best_fixed": -0.271875
+  },
+  {
+    "method": "split_kl_only",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.574609375,
+    "worst_case": 0.465625,
+    "q25": 0.5201171875,
+    "mean_gap_vs_best_fixed": -0.38671875,
+    "worst_gap_vs_best_fixed": -0.503125
+  },
+  {
+    "method": "ungated_heldout",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.639453125,
+    "worst_case": 0.38828125,
+    "q25": 0.5138671875,
+    "mean_gap_vs_best_fixed": -0.32187499999999997,
+    "worst_gap_vs_best_fixed": -0.5656249999999999
+  },
+  {
+    "method": "hybrid_kl_g1",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.78203125,
+    "worst_case": 0.6734375,
+    "q25": 0.727734375,
+    "mean_gap_vs_best_fixed": -0.17929687499999997,
+    "worst_gap_vs_best_fixed": -0.28046874999999993
+  },
+  {
+    "method": "hybrid_v25",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.848828125,
+    "worst_case": 0.80703125,
+    "q25": 0.8279296875,
+    "mean_gap_vs_best_fixed": -0.11249999999999999,
+    "worst_gap_vs_best_fixed": -0.14687499999999998
+  },
+  {
+    "method": "hybrid_v125",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.8265625,
+    "worst_case": 0.809375,
+    "q25": 0.8179687499999999,
+    "mean_gap_vs_best_fixed": -0.134765625,
+    "worst_gap_vs_best_fixed": -0.15937500000000004
+  },
+  {
+    "method": "hybrid_refit_v125",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.876171875,
+    "worst_case": 0.853125,
+    "q25": 0.8646484375,
+    "mean_gap_vs_best_fixed": -0.08515624999999999,
+    "worst_gap_vs_best_fixed": -0.11562499999999998
+  },
+  {
+    "method": "hybrid_refit",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.84296875,
+    "worst_case": 0.834375,
+    "q25": 0.838671875,
+    "mean_gap_vs_best_fixed": -0.11835937499999999,
+    "worst_gap_vs_best_fixed": -0.13437500000000002
+  }
+]

@@ -1,0 +1,4 @@
+run_id,n_seeds,mean_final_complete_disc_return,mean_final_win_rate,mean_training_return_auc,mean_rejected_or_rolled_back_updates,mean_epochs_not_run_or_rolled_back,mean_wall_s,actual_env_steps_per_seed
+standard,5,0.9310690739497407,0.4921875,446859.7061523438,0.0,0.0,190.98945264099166,512000
+validation_placebo,5,0.9377193684096072,0.4734375,441907.26177597046,0.0,0.0,196.2318192902021,512000
+heldout_g1,5,0.9234092694269884,0.48203125,571913.3069324493,36.0,374.4,197.5404912932776,512000

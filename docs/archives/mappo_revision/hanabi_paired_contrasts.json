@@ -1,0 +1,94 @@
+[
+  {
+    "treatment": "stage_a_original_mappo_w128",
+    "control": "stage_a_jaxmarl_mappo_w128",
+    "n_paired": 3,
+    "paired_diffs": [
+      0.296875,
+      0.5078125,
+      -0.53515625
+    ],
+    "mean_diff": 0.08984375,
+    "std_diff": 0.5514457427767147,
+    "se_diff": 0.31837734803560935,
+    "t_stat": 0.28219265771995594,
+    "p_value": 0.8043173183254405,
+    "t_ci_low": -1.280023415615809,
+    "t_ci_high": 1.459710915615809,
+    "boot_ci_low": -0.53515625,
+    "boot_ci_high": 0.5078125,
+    "bootstrap_small_n_warning": true,
+    "equivalence_margin": null,
+    "claim_status": "inconclusive_under_null",
+    "p_holm": 1.0
+  },
+  {
+    "treatment": "stage_a_ippo_w128",
+    "control": "stage_a_jaxmarl_mappo_w128",
+    "n_paired": 3,
+    "paired_diffs": [
+      0.234375,
+      0.28125,
+      -0.296875
+    ],
+    "mean_diff": 0.07291666666666667,
+    "std_diff": 0.32110547170413234,
+    "se_diff": 0.18539033052664258,
+    "t_stat": 0.39331429238801513,
+    "p_value": 0.7320543491771667,
+    "t_ci_low": -0.7247535450429471,
+    "t_ci_high": 0.8705868783762803,
+    "boot_ci_low": -0.296875,
+    "boot_ci_high": 0.28125,
+    "bootstrap_small_n_warning": true,
+    "equivalence_margin": null,
+    "claim_status": "inconclusive_under_null",
+    "p_holm": 1.0
+  },
+  {
+    "treatment": "stage_a_jaxmarl_mappo_w256",
+    "control": "stage_a_jaxmarl_mappo_w128",
+    "n_paired": 3,
+    "paired_diffs": [
+      0.3203125,
+      2.3359375,
+      -0.05078125
+    ],
+    "mean_diff": 0.8684895833333334,
+    "std_diff": 1.2843209037928451,
+    "se_diff": 0.7415030195306627,
+    "t_stat": 1.17125562601626,
+    "p_value": 0.36215048820557616,
+    "t_ci_low": -2.3219404077677406,
+    "t_ci_high": 4.058919574434407,
+    "boot_ci_low": -0.05078125,
+    "boot_ci_high": 2.3359375,
+    "bootstrap_small_n_warning": true,
+    "equivalence_margin": null,
+    "claim_status": "inconclusive_under_null",
+    "p_holm": 1.0
+  },
+  {
+    "treatment": "stage_a_jaxmarl_mappo_w512",
+    "control": "stage_a_jaxmarl_mappo_w128",
+    "n_paired": 3,
+    "paired_diffs": [
+      0.6015625,
+      0.5390625,
+      0.046875
+    ],
+    "mean_diff": 0.3958333333333333,
+    "std_diff": 0.3038182043625486,
+    "se_diff": 0.17540952207342617,
+    "t_stat": 2.2566239771615026,
+    "p_value": 0.1526475992137889,
+    "t_ci_low": -0.3588929256399423,
+    "t_ci_high": 1.150559592306609,
+    "boot_ci_low": 0.046875,
+    "boot_ci_high": 0.6015625,
+    "bootstrap_small_n_warning": true,
+    "equivalence_margin": null,
+    "claim_status": "inconclusive_under_null",
+    "p_holm": 0.6105903968551556
+  }
+]
