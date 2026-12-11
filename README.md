@@ -54,16 +54,11 @@ uv run python -m ia_mappo.multistep_temporal aggregate --input results/pr42_temp
 
 ## PR #4.3: validation-cost control for held-out G1 selection
 
-Compare standard PPO, a validation-cost placebo that always keeps the final epoch, and held-out G1 epoch selection on SMAX `2s3z`. Five paired seeds receive exactly `512,000` simulator interactions per arm; all arms use the same final paired evaluation budget.
+Run a fast CPU pilot comparing standard PPO, a validation-cost placebo that always keeps the final epoch, and held-out G1 epoch selection on SMAX `2s3z`. Three paired seeds receive exactly `25,600` training-plus-selector interactions per arm. This pilot checks the intervention end to end; its small sample and evaluation budget are not sufficient for a strong performance claim.
 
 ```bash
-RUN_DIR=$HOME/scratch/drl-mappo-runs/pr43_smax_validation_cost_$(date +%Y%m%d_%H%M%S)
-mkdir -p "$RUN_DIR/logs"
-sbatch --output="$RUN_DIR/logs/%j.out" --export=ALL,RUN_DIR="$RUN_DIR" \
-  scripts/pace_ice/pr43_smax_validation_cost.sbatch
-
-# Or run directly on a machine with JAX/JaxMARL available:
-uv run --extra mappo python -m ia_mappo.mappo \
+uv sync --extra mappo
+JAX_PLATFORM_NAME=cpu uv run --extra mappo python -m ia_mappo.mappo \
   --config configs/mappo/pr43_smax_validation_cost.json
 uv run python -m ia_mappo.mappo.pr43_analysis \
   --input results/pr43_smax_validation_cost \

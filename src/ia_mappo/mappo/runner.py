@@ -358,6 +358,12 @@ def run_passive_mappo_experiment(config_spec: dict[str, Any], output_dir: Path) 
                 "final_mean_returned_episode_return": out_run["history"][-1]["mean_returned_episode_return"],
                 "n_diagnostic_updates": len(diag_updates),
             })
+            print(
+                f"Completed {run_id} seed {s_val}: "
+                f"{out_run['config']['NUM_UPDATES'] * out_run['config']['ENV_STEPS_PER_UPDATE']} "
+                f"environment interactions in {out_run['history'][-1]['wall_s']:.1f}s",
+                flush=True,
+            )
 
     _write_dicts_csv(output_dir / "checkpoints.csv", checkpoint_rows)
     _write_dicts_csv(output_dir / "training_history.csv", history_rows)
