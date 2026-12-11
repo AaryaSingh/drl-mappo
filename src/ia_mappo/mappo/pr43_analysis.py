@@ -167,7 +167,7 @@ def analyze_pr43(input_dir: Path, output_dir: Path) -> dict[str, Any]:
             f"{r['mean_final_complete_disc_return']:.5f} | {r['mean_final_win_rate']:.5f} | "
             f"{r['mean_rejected_or_rolled_back_updates']:.2f} | {r['mean_epochs_not_run_or_rolled_back']:.2f} | {r['mean_wall_s']:.1f} |"
         )
-    lines += ["", "## Paired differences", "", "Intervals are percentile bootstrap intervals over paired training seeds (20,000 resamples). With five seeds, treat them as descriptive uncertainty summaries.", ""]
+    lines += ["", "## Paired differences", "", "Intervals are percentile bootstrap intervals over paired training seeds (20,000 resamples). With this small number of seeds, treat them as descriptive uncertainty summaries.", ""]
     lines += ["| Treatment − control | Outcome | Mean difference | 95% CI |", "|---|---|---:|---:|"]
     for r in paired_rows:
         if r["metric"] in {"final_complete_disc_return", "final_win_rate", "training_return_auc"}:
