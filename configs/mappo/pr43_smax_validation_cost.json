@@ -1,0 +1,86 @@
+{
+  "name": "pr43_smax_validation_cost",
+  "description": "Five-seed, exactly interaction-matched comparison of standard PPO, validation-placebo final-epoch PPO, and held-out G1 epoch selection on HeuristicEnemySMAX 2s3z.",
+  "seed": 8430,
+  "output": "results/pr43_smax_validation_cost",
+  "runs": [
+    {
+      "run_id": "standard",
+      "pairing_group": 430,
+      "regime": "standard_full_training_budget",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 2,
+      "require_complete_episodes": true,
+      "include_wins": true,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "NUM_ENVS": 16,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 512000,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2,
+        "OPTIMIZER_MODE": "standard"
+      }
+    },
+    {
+      "run_id": "validation_placebo",
+      "pairing_group": 430,
+      "regime": "validation_cost_placebo",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 2,
+      "require_complete_episodes": true,
+      "include_wins": true,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "NUM_ENVS": 16,
+        "VAL_ENVS": 4,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 512000,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2,
+        "OPTIMIZER_MODE": "validation_placebo"
+      }
+    },
+    {
+      "run_id": "heldout_g1",
+      "pairing_group": 430,
+      "regime": "heldout_g1_selection",
+      "seeds": [0, 1, 2, 3, 4],
+      "eval_envs": 256,
+      "eval_steps": 128,
+      "max_diag_updates": 2,
+      "require_complete_episodes": true,
+      "include_wins": true,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "NUM_ENVS": 16,
+        "VAL_ENVS": 4,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 512000,
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "UPDATE_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2,
+        "OPTIMIZER_MODE": "heldout_g1",
+        "KL_LIMIT": 1000000.0
+      }
+    }
+  ]
+}

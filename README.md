@@ -52,6 +52,26 @@ uv run python -m ia_mappo.multistep_temporal run --output results/pr42_temporal 
 uv run python -m ia_mappo.multistep_temporal aggregate --input results/pr42_temporal
 ```
 
+## PR #4.3: validation-cost control for held-out G1 selection
+
+Compare standard PPO, a validation-cost placebo that always keeps the final epoch, and held-out G1 epoch selection on SMAX `2s3z`. Five paired seeds receive exactly `512,000` simulator interactions per arm; all arms use the same final paired evaluation budget.
+
+```bash
+RUN_DIR=$HOME/scratch/drl-mappo-runs/pr43_smax_validation_cost_$(date +%Y%m%d_%H%M%S)
+mkdir -p "$RUN_DIR/logs"
+sbatch --output="$RUN_DIR/logs/%j.out" --export=ALL,RUN_DIR="$RUN_DIR" \
+  scripts/pace_ice/pr43_smax_validation_cost.sbatch
+
+# Or run directly on a machine with JAX/JaxMARL available:
+uv run --extra mappo python -m ia_mappo.mappo \
+  --config configs/mappo/pr43_smax_validation_cost.json
+uv run python -m ia_mappo.mappo.pr43_analysis \
+  --input results/pr43_smax_validation_cost \
+  --output results/pr43_smax_validation_cost/analysis
+```
+
+See [PR #4.3 experiment protocol](docs/pr43_smax_validation_cost.md) for the arm definitions, outcomes, and interpretation.
+
 ## Research gates
 
 1. Exact algebra: additive games have no higher-order correction; pairwise games have zero expected order >=3 residual. Three-way games are a deliberate negative control.
