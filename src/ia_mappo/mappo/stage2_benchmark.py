@@ -144,10 +144,23 @@ CAUSAL_CONTROL_METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("hybrid_refit", {"STOP_MODE": "kl_split_refit_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
 )
 
+# Frozen 10-seed confirmatory comparison suite (Section 3, selected from dev results)
+CONFIRMATORY_METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("fixed_e4", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 4, "CRITIC_EPOCHS": 4}),
+    ("fixed_e1", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 1, "CRITIC_EPOCHS": 4}),
+    ("fixed_e2", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 2, "CRITIC_EPOCHS": 4}),
+    ("fixed_e4_half_lr", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 4, "CRITIC_EPOCHS": 4, "LR_SCALE": 0.5}),
+    ("kl_003", {"STOP_MODE": "kl_stop", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03}),
+    ("split_kl_rand_uniform", {"STOP_MODE": "kl_random_depth", "SPLIT_CANDIDATES": True, "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+    ("hybrid_v25", {"STOP_MODE": "kl_split_peak_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+    ("hybrid_refit", {"STOP_MODE": "kl_split_refit_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+)
+
 METHOD_NAMES: tuple[str, ...] = (
     "fixed_e1",
     "fixed_e2",
     "fixed_e4",
+    "fixed_e4_half_lr",
     "fixed_e8",
     "kl_003",
     "kl_005",
@@ -258,7 +271,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         },
     },
     "smax_2s3z_nom_e32": {
-        "eval_envs": 64,
+        "eval_envs": 256,
         "eval_steps": 128,
         "mappo": {
             "ENV_NAME": "HeuristicEnemySMAX",
@@ -536,6 +549,10 @@ PRESETS: dict[str, tuple[str, ...]] = {
         "smax_2s3z_nom_e32",
         "smax_2s3z_stress_e32",
     ),
+    "smax_confirmatory": (
+        "smax_2s3z_nom_e32",
+        "smax_2s3z_stress_e32",
+    ),
     "smax_3s5z": (
         "smax_3s5z_nom_e32",
     ),
@@ -563,6 +580,8 @@ def run_stage2_seed(
         method_specs = FIXED_DEPTH_METHOD_SPECS
     elif preset == "smax_causal":
         method_specs = CAUSAL_CONTROL_METHOD_SPECS
+    elif preset == "smax_confirmatory":
+        method_specs = CONFIRMATORY_METHOD_SPECS
     elif preset.endswith("_zst") or preset == "smax_3s5z":
         method_specs = ZST_METHOD_SPECS
     elif preset.endswith("_hybrid"):
@@ -584,7 +603,10 @@ def run_stage2_seed(
             t_run = time.perf_counter()
             base_fn = default_hanabi_config if sc["mappo"].get("ENV_NAME") == "hanabi" else default_mpe_config
             cfg = base_fn(**copy.deepcopy(sc["mappo"]))
-            cfg.update(copy.deepcopy(m_overrides))
+            ov = copy.deepcopy(m_overrides)
+            lr_scale = float(ov.pop("LR_SCALE", 1.0))
+            cfg.update(ov)
+            cfg["LR"] = float(cfg["LR"]) * lr_scale
             cfg["SEED"] = int(seed)
 
             milestones: list[dict[str, Any]] = []
