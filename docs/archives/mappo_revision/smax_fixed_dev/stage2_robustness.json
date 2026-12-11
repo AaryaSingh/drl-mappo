@@ -1,0 +1,72 @@
+[
+  {
+    "method": "fixed_e1",
+    "metric": "win_rate",
+    "n_scenarios": 5,
+    "grid_mean": 0.6908854166666666,
+    "worst_case": 0.4856770833333333,
+    "q25": 0.6302083333333334,
+    "mean_gap_vs_best_fixed": -0.27213541666666663,
+    "worst_gap_vs_best_fixed": -0.47656250000000006
+  },
+  {
+    "method": "fixed_e2",
+    "metric": "win_rate",
+    "n_scenarios": 5,
+    "grid_mean": 0.9283854166666666,
+    "worst_case": 0.7890625,
+    "q25": 0.9505208333333334,
+    "mean_gap_vs_best_fixed": -0.034635416666666675,
+    "worst_gap_vs_best_fixed": -0.17317708333333337
+  },
+  {
+    "method": "fixed_e4",
+    "metric": "win_rate",
+    "n_scenarios": 5,
+    "grid_mean": 0.86484375,
+    "worst_case": 0.6861979166666666,
+    "q25": 0.83203125,
+    "mean_gap_vs_best_fixed": -0.09817708333333335,
+    "worst_gap_vs_best_fixed": -0.26432291666666674
+  },
+  {
+    "method": "fixed_e8",
+    "metric": "win_rate",
+    "n_scenarios": 5,
+    "grid_mean": 0.5072916666666666,
+    "worst_case": 0.2916666666666667,
+    "q25": 0.30078125,
+    "mean_gap_vs_best_fixed": -0.4557291666666668,
+    "worst_gap_vs_best_fixed": -0.6731770833333334
+  },
+  {
+    "method": "kl_003",
+    "metric": "win_rate",
+    "n_scenarios": 5,
+    "grid_mean": 0.6447916666666667,
+    "worst_case": 0.4895833333333333,
+    "q25": 0.6315104166666666,
+    "mean_gap_vs_best_fixed": -0.31822916666666673,
+    "worst_gap_vs_best_fixed": -0.48437500000000006
+  },
+  {
+    "method": "hybrid_v25",
+    "metric": "win_rate",
+    "n_scenarios": 5,
+    "grid_mean": 0.8557291666666667,
+    "worst_case": 0.80859375,
+    "q25": 0.8411458333333334,
+    "mean_gap_vs_best_fixed": -0.10729166666666667,
+    "worst_gap_vs_best_fixed": -0.16536458333333337
+  },
+  {
+    "method": "hybrid_refit",
+    "metric": "win_rate",
+    "n_scenarios": 5,
+    "grid_mean": 0.8520833333333332,
+    "worst_case": 0.8229166666666666,
+    "q25": 0.8229166666666666,
+    "mean_gap_vs_best_fixed": -0.11093750000000005,
+    "worst_gap_vs_best_fixed": -0.15104166666666674
+  }
+]

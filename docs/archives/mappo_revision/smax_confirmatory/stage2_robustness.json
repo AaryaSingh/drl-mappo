@@ -1,0 +1,82 @@
+[
+  {
+    "method": "fixed_e1",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.7216796875,
+    "worst_case": 0.680859375,
+    "q25": 0.70126953125,
+    "mean_gap_vs_best_fixed": -0.2263671875,
+    "worst_gap_vs_best_fixed": -0.27070312499999993
+  },
+  {
+    "method": "fixed_e2",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.9423828125,
+    "worst_case": 0.940234375,
+    "q25": 0.94130859375,
+    "mean_gap_vs_best_fixed": -0.005664062500000011,
+    "worst_gap_vs_best_fixed": -0.011328125000000022
+  },
+  {
+    "method": "fixed_e4",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.8076171875,
+    "worst_case": 0.6640625,
+    "q25": 0.73583984375,
+    "mean_gap_vs_best_fixed": -0.1404296875,
+    "worst_gap_vs_best_fixed": -0.28046875000000004
+  },
+  {
+    "method": "fixed_e4_half_lr",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.9392578125,
+    "worst_case": 0.926953125,
+    "q25": 0.93310546875,
+    "mean_gap_vs_best_fixed": -0.0087890625,
+    "worst_gap_vs_best_fixed": -0.017578125
+  },
+  {
+    "method": "kl_003",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.66875,
+    "worst_case": 0.61875,
+    "q25": 0.64375,
+    "mean_gap_vs_best_fixed": -0.279296875,
+    "worst_gap_vs_best_fixed": -0.33281249999999996
+  },
+  {
+    "method": "split_kl_rand_uniform",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.7496093749999999,
+    "worst_case": 0.74296875,
+    "q25": 0.7462890624999999,
+    "mean_gap_vs_best_fixed": -0.19843750000000004,
+    "worst_gap_vs_best_fixed": -0.2015625000000001
+  },
+  {
+    "method": "hybrid_v25",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.7841796875,
+    "worst_case": 0.775,
+    "q25": 0.77958984375,
+    "mean_gap_vs_best_fixed": -0.1638671875,
+    "worst_gap_vs_best_fixed": -0.16953125000000002
+  },
+  {
+    "method": "hybrid_refit",
+    "metric": "win_rate",
+    "n_scenarios": 2,
+    "grid_mean": 0.8736328124999999,
+    "worst_case": 0.8484375,
+    "q25": 0.8610351562499999,
+    "mean_gap_vs_best_fixed": -0.07441406250000004,
+    "worst_gap_vs_best_fixed": -0.10312500000000002
+  }
+]

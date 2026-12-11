@@ -1,0 +1,98 @@
+[
+  {
+    "run_id": "oc_adam_arm1_std4",
+    "n_updates": 915,
+    "intervention_rate": 0.0,
+    "epoch0_skip_rate": 0.0,
+    "mean_selected_epoch": 4.0,
+    "adam_pred_vs_mc_bias": -0.007801612108213939,
+    "adam_pred_vs_mc_rmse": 0.00884498123830829,
+    "adam_pred_vs_mc_slope": 2.8972727856236156,
+    "adam_pred_vs_mc_corr": 0.9259456417929265,
+    "mean_cand_sp_gain": 0.024739583333333332
+  },
+  {
+    "run_id": "oc_adam_arm2_std8",
+    "n_updates": 915,
+    "intervention_rate": 0.0,
+    "epoch0_skip_rate": 0.0,
+    "mean_selected_epoch": 8.0,
+    "adam_pred_vs_mc_bias": -0.03423311500983738,
+    "adam_pred_vs_mc_rmse": 0.03728193129779823,
+    "adam_pred_vs_mc_slope": 1.802855187011237,
+    "adam_pred_vs_mc_corr": 0.9544745762195845,
+    "mean_cand_sp_gain": 0.023763020833333332
+  },
+  {
+    "run_id": "oc_adam_arm3_tuned2",
+    "n_updates": 915,
+    "intervention_rate": 0.0,
+    "epoch0_skip_rate": 0.0,
+    "mean_selected_epoch": 2.0,
+    "adam_pred_vs_mc_bias": -0.0016439852342689765,
+    "adam_pred_vs_mc_rmse": 0.002917195375692134,
+    "adam_pred_vs_mc_slope": 2.1112070415270017,
+    "adam_pred_vs_mc_corr": 0.5082515430464869,
+    "mean_cand_sp_gain": 0.007291666666666667
+  },
+  {
+    "run_id": "oc_adam_arm4_sgd",
+    "n_updates": 915,
+    "intervention_rate": 0.001092896174863388,
+    "epoch0_skip_rate": 0.0,
+    "mean_selected_epoch": 7.998907103825137,
+    "adam_pred_vs_mc_bias": -0.034066924079852304,
+    "adam_pred_vs_mc_rmse": 0.03706362115438577,
+    "adam_pred_vs_mc_slope": 1.813199789299145,
+    "adam_pred_vs_mc_corr": 0.9541746215098034,
+    "mean_cand_sp_gain": 0.0056640625
+  },
+  {
+    "run_id": "oc_adam_arm5_adam1x",
+    "n_updates": 915,
+    "intervention_rate": 0.9825136612021858,
+    "epoch0_skip_rate": 0.8808743169398907,
+    "mean_selected_epoch": 0.3879781420765027,
+    "adam_pred_vs_mc_bias": -0.01062730252009539,
+    "adam_pred_vs_mc_rmse": 0.012398807565073373,
+    "adam_pred_vs_mc_slope": 1.911632046723869,
+    "adam_pred_vs_mc_corr": 0.8879473426953117,
+    "mean_cand_sp_gain": 0.065234375
+  },
+  {
+    "run_id": "oc_adam_arm6_adam2x",
+    "n_updates": 915,
+    "intervention_rate": 0.9967213114754099,
+    "epoch0_skip_rate": 0.9377049180327869,
+    "mean_selected_epoch": 0.09398907103825137,
+    "adam_pred_vs_mc_bias": -0.003089215672790819,
+    "adam_pred_vs_mc_rmse": 0.004024186634838903,
+    "adam_pred_vs_mc_slope": 2.166636212957179,
+    "adam_pred_vs_mc_corr": 0.7919869557427309,
+    "mean_cand_sp_gain": 0.015625
+  },
+  {
+    "run_id": "oc_adam_arm7_kl012",
+    "n_updates": 915,
+    "intervention_rate": 0.833879781420765,
+    "epoch0_skip_rate": 0.0,
+    "mean_selected_epoch": 5.60655737704918,
+    "adam_pred_vs_mc_bias": -0.02924084736467339,
+    "adam_pred_vs_mc_rmse": 0.03228782381806847,
+    "adam_pred_vs_mc_slope": 2.722704773756634,
+    "adam_pred_vs_mc_corr": 0.97494933790475,
+    "mean_cand_sp_gain": 0.0059244791666666664
+  },
+  {
+    "run_id": "oc_adam_arm8_const",
+    "n_updates": 915,
+    "intervention_rate": 1.0,
+    "epoch0_skip_rate": 0.9748633879781421,
+    "mean_selected_epoch": 0.02841530054644809,
+    "adam_pred_vs_mc_bias": -0.0006796731654301808,
+    "adam_pred_vs_mc_rmse": 0.0022724811982248678,
+    "adam_pred_vs_mc_slope": 1.069634942148516,
+    "adam_pred_vs_mc_corr": 0.3612139483723491,
+    "mean_cand_sp_gain": -0.0039713541666666664
+  }
+]

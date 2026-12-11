@@ -1,0 +1,322 @@
+[
+  {
+    "run_id": "oc_adam_arm1_std4",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      4.53515625,
+      4.9296875,
+      4.84375
+    ],
+    "optimizer_mode": "standard",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 4.76953125,
+    "final_eval_score_std": 0.20747299570139846,
+    "final_eval_score_ci95": [
+      4.254139757208342,
+      5.284922742791658
+    ],
+    "final_train_return_mean": 4.884114583333333,
+    "auc_env_steps_mean": 3.9919283682839914,
+    "auc_env_steps_std": 0.12701179134592505,
+    "auc_env_steps_ci95": [
+      3.676413587564615,
+      4.307443149003368
+    ],
+    "auc_wall_s_mean": 3.928440710003889,
+    "steps_to_5": 7230805.333333333,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 4.0,
+    "mean_selected_epoch": 4.0,
+    "mean_compile_wall_s": 42.03886598922933,
+    "mean_train_steps_per_sec": 37283.74627018497,
+    "mean_diag_overhead_s": 94.53375528535496
+  },
+  {
+    "run_id": "oc_adam_arm2_std8",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      4.3125,
+      4.859375,
+      4.36328125
+    ],
+    "optimizer_mode": "standard",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 4.51171875,
+    "final_eval_score_std": 0.30214786936355764,
+    "final_eval_score_ci95": [
+      3.761141833188974,
+      5.262295666811026
+    ],
+    "final_train_return_mean": 4.338541666666667,
+    "auc_env_steps_mean": 3.81922029194079,
+    "auc_env_steps_std": 0.0678269505716845,
+    "auc_env_steps_ci95": [
+      3.650728806152643,
+      3.987711777728937
+    ],
+    "auc_wall_s_mean": 3.7853841585726236,
+    "steps_to_5": NaN,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 8.0,
+    "mean_selected_epoch": 8.0,
+    "mean_compile_wall_s": 40.82490949425846,
+    "mean_train_steps_per_sec": 21365.57759994869,
+    "mean_diag_overhead_s": 117.32008585318302
+  },
+  {
+    "run_id": "oc_adam_arm3_tuned2",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      3.640625,
+      3.6953125,
+      3.8046875
+    ],
+    "optimizer_mode": "standard",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 3.7135416666666665,
+    "final_eval_score_std": 0.08353653610596583,
+    "final_eval_score_ci95": [
+      3.506025407016844,
+      3.921057926316489
+    ],
+    "final_train_return_mean": 3.7200520833333335,
+    "auc_env_steps_mean": 3.2510600842927633,
+    "auc_env_steps_std": 0.07139111269454676,
+    "auc_env_steps_ci95": [
+      3.073714728964422,
+      3.4284054396211046
+    ],
+    "auc_wall_s_mean": 3.0704378594190924,
+    "steps_to_5": NaN,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 2.0,
+    "mean_selected_epoch": 2.0,
+    "mean_compile_wall_s": 36.529553491311766,
+    "mean_train_steps_per_sec": 59495.32935066515,
+    "mean_diag_overhead_s": 81.38025579058255
+  },
+  {
+    "run_id": "oc_adam_arm4_sgd",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      4.3125,
+      4.765625,
+      4.36328125
+    ],
+    "optimizer_mode": "oc_mappo",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 4.48046875,
+    "final_eval_score_std": 0.248254403834932,
+    "final_eval_score_ci95": [
+      3.8637706233255495,
+      5.09716687667445
+    ],
+    "final_train_return_mean": 4.369791666666667,
+    "auc_env_steps_mean": 3.836023163377193,
+    "auc_env_steps_std": 0.07040951715243804,
+    "auc_env_steps_ci95": [
+      3.66111622655269,
+      4.010930100201696
+    ],
+    "auc_wall_s_mean": 3.7931438107679205,
+    "steps_to_5": NaN,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 8.0,
+    "mean_selected_epoch": 7.998907103825137,
+    "mean_compile_wall_s": 43.539798840880394,
+    "mean_train_steps_per_sec": 19464.108498511192,
+    "mean_diag_overhead_s": 124.06166384307046
+  },
+  {
+    "run_id": "oc_adam_arm5_adam1x",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      3.328125,
+      3.38671875,
+      3.2578125
+    ],
+    "optimizer_mode": "oc_mappo",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 3.32421875,
+    "final_eval_score_std": 0.064541842351009,
+    "final_eval_score_ci95": [
+      3.163887925430014,
+      3.484549574569986
+    ],
+    "final_train_return_mean": 3.3111979166666665,
+    "auc_env_steps_mean": 3.0469970703125,
+    "auc_env_steps_std": 0.04806711022380022,
+    "auc_env_steps_ci95": [
+      2.927591749110698,
+      3.166402391514302
+    ],
+    "auc_wall_s_mean": 3.0103857928648172,
+    "steps_to_5": NaN,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 8.0,
+    "mean_selected_epoch": 0.3879781420765027,
+    "mean_compile_wall_s": 43.01277111439655,
+    "mean_train_steps_per_sec": 19465.127531289112,
+    "mean_diag_overhead_s": 119.7474175862347
+  },
+  {
+    "run_id": "oc_adam_arm6_adam2x",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      0.7578125,
+      0.69921875,
+      0.78125
+    ],
+    "optimizer_mode": "oc_mappo",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 0.74609375,
+    "final_eval_score_std": 0.04225255400934363,
+    "final_eval_score_ci95": [
+      0.6411325871676219,
+      0.8510549128323781
+    ],
+    "final_train_return_mean": 0.7486979166666666,
+    "auc_env_steps_mean": 0.6842983312774122,
+    "auc_env_steps_std": 0.03758714941734436,
+    "auc_env_steps_ci95": [
+      0.5909266759325926,
+      0.7776699866222319
+    ],
+    "auc_wall_s_mean": 0.67550020081858,
+    "steps_to_5": NaN,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 8.0,
+    "mean_selected_epoch": 0.09398907103825137,
+    "mean_compile_wall_s": 42.490893251883485,
+    "mean_train_steps_per_sec": 19498.376250974066,
+    "mean_diag_overhead_s": 119.54112764898066
+  },
+  {
+    "run_id": "oc_adam_arm7_kl012",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      4.5078125,
+      4.7109375,
+      4.80078125
+    ],
+    "optimizer_mode": "kl_early_stop",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 4.673177083333333,
+    "final_eval_score_std": 0.1500901692958964,
+    "final_eval_score_ci95": [
+      4.300332433622406,
+      5.0460217330442605
+    ],
+    "final_train_return_mean": 4.809895833333333,
+    "auc_env_steps_mean": 3.9250788103070176,
+    "auc_env_steps_std": 0.037564262418639735,
+    "auc_env_steps_ci95": [
+      3.831764009418789,
+      4.018393611195246
+    ],
+    "auc_wall_s_mean": 3.8882587804641147,
+    "steps_to_5": 9732096.0,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 8.0,
+    "mean_selected_epoch": 5.606557377049181,
+    "mean_compile_wall_s": 41.85440633554632,
+    "mean_train_steps_per_sec": 20684.597406441564,
+    "mean_diag_overhead_s": 117.60429086318861
+  },
+  {
+    "run_id": "oc_adam_arm8_const",
+    "n_seeds": 3,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "seed_scores": [
+      0.58203125,
+      0.71484375,
+      0.62109375
+    ],
+    "optimizer_mode": "oc_mappo",
+    "critic_type": "centralized",
+    "width": 128,
+    "num_agents": 2,
+    "total_env_steps": 9994240,
+    "final_eval_score_mean": 0.6393229166666666,
+    "final_eval_score_std": 0.0682569917816727,
+    "final_eval_score_ci95": [
+      0.4697631492911811,
+      0.8088826840421521
+    ],
+    "final_train_return_mean": 0.66015625,
+    "auc_env_steps_mean": 0.5710641961348685,
+    "auc_env_steps_std": 0.009150682532869202,
+    "auc_env_steps_ci95": [
+      0.548332640566713,
+      0.5937957517030239
+    ],
+    "auc_wall_s_mean": 0.5625171868374667,
+    "steps_to_5": NaN,
+    "steps_to_15": NaN,
+    "mean_executed_actor_epochs": 8.0,
+    "mean_selected_epoch": 0.028415300546448086,
+    "mean_compile_wall_s": 41.354738817860685,
+    "mean_train_steps_per_sec": 20629.197636075507,
+    "mean_diag_overhead_s": 118.27252153508987
+  }
+]
