@@ -11,6 +11,63 @@ import numpy as np
 from .baseline import ScannedRNN, Transition, batchify, unbatchify
 
 
+def infer_env_max_steps(env: Any) -> int | None:
+    """Return environment-defined max episode step limit when exposed on wrapper chain."""
+    cur = env
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        for attr in ("max_steps", "max_num_steps"):
+            val = getattr(cur, attr, None)
+            if val is not None:
+                try:
+                    return int(val)
+                except (TypeError, ValueError):
+                    pass
+        cur = getattr(cur, "_env", None)
+    return None
+
+
+def summarize_episode_completion(
+    ep_lens: np.ndarray,
+    completed: np.ndarray,
+    *,
+    env_max_steps: int | None = None,
+    prefix: str = "",
+) -> dict[str, Any]:
+    """Compute episode count, completion, time-limit vs truncation counts, and length percentiles."""
+    comp = np.asarray(completed, dtype=bool)
+    lens = np.asarray(ep_lens, dtype=np.float64)
+    n_envs = int(comp.size)
+    n_comp = int(np.sum(comp))
+    n_trunc = int(n_envs - n_comp)
+    fin_lens = lens[comp] if n_comp > 0 else np.empty((0,), dtype=np.float64)
+    if fin_lens.size > 0:
+        l_mean = float(np.mean(fin_lens))
+        l_std = float(np.std(fin_lens, ddof=1)) if fin_lens.size >= 2 else 0.0
+        l_min = float(np.min(fin_lens))
+        l_med = float(np.median(fin_lens))
+        l_p95 = float(np.percentile(fin_lens, 95))
+        l_max = float(np.max(fin_lens))
+        n_tl = int(np.sum(fin_lens >= float(env_max_steps))) if env_max_steps is not None else -1
+    else:
+        l_mean = l_std = l_min = l_med = l_p95 = l_max = float("nan")
+        n_tl = 0 if env_max_steps is not None else -1
+    return {
+        f"{prefix}n_envs": n_envs,
+        f"{prefix}n_completed": n_comp,
+        f"{prefix}n_truncated": n_trunc,
+        f"{prefix}complete_frac": float(np.mean(comp)) if n_envs > 0 else 0.0,
+        f"{prefix}n_env_time_limit": n_tl,
+        f"{prefix}ep_len_mean": l_mean,
+        f"{prefix}ep_len_std": l_std,
+        f"{prefix}ep_len_min": l_min,
+        f"{prefix}ep_len_median": l_med,
+        f"{prefix}ep_len_p95": l_p95,
+        f"{prefix}ep_len_max": l_max,
+    }
+
+
 def make_crn_evaluator(
     env: Any,
     actor_network: Any,
@@ -44,7 +101,7 @@ def make_crn_evaluator(
             hstate_next, pi = actor_network.apply(actor_params, hstate, ac_in)
             act = pi.sample(seed=k_act)
             env_act = {
-                k: v.squeeze()
+                k: v.squeeze(-1)
                 for k, v in unbatchify(act, env.agents, n_eval_envs, env.num_agents).items()
             }
             k_envs = jax.random.split(k_env, n_eval_envs)
@@ -129,7 +186,7 @@ def make_heldout_old_rollout_fn(
             act = pi.sample(seed=k_act)
             log_prob = pi.log_prob(act)
             env_act = {
-                k: v.squeeze()
+                k: v.squeeze(-1)
                 for k, v in unbatchify(act, env.agents, n_eval_envs, env.num_agents).items()
             }
 
@@ -312,26 +369,15 @@ def summarize_paired_returns(
         disc_cand_mean = float(np.mean(c1["ep_disc"]))
         disc_diff_mean, disc_diff_se = _mean_and_se(c1["ep_disc"] - c0["ep_disc"])
         mean_ep_len = float(0.5 * (np.mean(c0["ep_len"]) + np.mean(c1["ep_len"])))
-    elif np.any(paired_complete):
-        # Partial completion inside fixed budget: report paired completed subset cleanly in explicit complete_* fields
-        ep_old_mean = float(np.mean(c0["ep_undisc"][paired_complete]))
-        ep_cand_mean = float(np.mean(c1["ep_undisc"][paired_complete]))
-        ep_diff_mean, ep_diff_se = _mean_and_se((c1["ep_undisc"] - c0["ep_undisc"])[paired_complete])
-
-        disc_old_mean = float(np.mean(c0["ep_disc"][paired_complete]))
-        disc_cand_mean = float(np.mean(c1["ep_disc"][paired_complete]))
-        disc_diff_mean, disc_diff_se = _mean_and_se((c1["ep_disc"] - c0["ep_disc"])[paired_complete])
-        mean_ep_len = float(0.5 * (np.mean(c0["ep_len"][paired_complete]) + np.mean(c1["ep_len"][paired_complete])))
     else:
-        # Horizon shorter than min episode length (e.g., smoke unit tests): fallback cleanly to fixed-horizon sum
-        ep_old_mean = float(np.mean(np.sum(r0, axis=0)))
-        ep_cand_mean = float(np.mean(np.sum(r1, axis=0)))
-        ep_diff_mean, ep_diff_se = _mean_and_se(np.sum(r1 - r0, axis=0))
+        # Never silently drop unfinished envs or substitute incomplete fixed-horizon returns into ep_* fields.
+        ep_old_mean = ep_cand_mean = ep_diff_mean = ep_diff_se = float("nan")
+        disc_old_mean = disc_cand_mean = disc_diff_mean = disc_diff_se = float("nan")
+        both_lens = np.concatenate([c0["ep_len"][c0["completed"]], c1["ep_len"][c1["completed"]]])
+        mean_ep_len = float(np.mean(both_lens)) if both_lens.size > 0 else float("nan")
 
-        disc_old_mean = float(np.mean(fh_disc_old_env))
-        disc_cand_mean = float(np.mean(fh_disc_cand_env))
-        disc_diff_mean, disc_diff_se = _mean_and_se(fh_disc_diff_env)
-        mean_ep_len = float(t_steps)
+    len_old_meta = summarize_episode_completion(c0["ep_len"], c0["completed"], prefix="old_")
+    len_cand_meta = summarize_episode_completion(c1["ep_len"], c1["completed"], prefix="cand_")
 
     # Complete-only explicit fields remain NaN whenever any env failed to complete (zero silent partial mixing)
     strict_complete_ok = bool(np.all(paired_complete))
@@ -391,6 +437,8 @@ def summarize_paired_returns(
         "cand_win_rate": cand_win,
         "diff_win_rate": diff_win,
         "diff_win_se": diff_win_se,
+        **len_old_meta,
+        **len_cand_meta,
     }
 
 

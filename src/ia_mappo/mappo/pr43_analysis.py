@@ -9,6 +9,8 @@ from typing import Any
 
 import numpy as np
 
+from .stats import holm_bonferroni_adjust, paired_seed_comparison, summarize_seed_values
+
 
 def _read_csv(path: Path) -> list[dict[str, str]]:
     with path.open(newline="") as f:
@@ -117,20 +119,27 @@ def analyze_pr43(input_dir: Path, output_dir: Path) -> dict[str, Any]:
     for treatment, control in contrasts:
         common = sorted(set(seeds_by_run[treatment]) & set(seeds_by_run[control]))
         for metric in ("final_complete_disc_return", "final_win_rate", "training_return_auc", "wall_s"):
-            diffs = np.asarray([
-                float(seeds_by_run[treatment][s][metric]) - float(seeds_by_run[control][s][metric])
-                for s in common
-            ])
-            mean, lo, hi = _bootstrap_mean_ci(diffs, seed=8430 + len(paired_rows))
+            comp = paired_seed_comparison(
+                [seeds_by_run[treatment][s][metric] for s in common],
+                [seeds_by_run[control][s][metric] for s in common],
+                n_boot=20000,
+                seed=8430 + len(paired_rows),
+            )
             paired_rows.append({
                 "treatment": treatment,
                 "control": control,
                 "metric": metric,
                 "n_paired_seeds": len(common),
-                "mean_paired_difference": mean,
-                "bootstrap_ci95_low": lo,
-                "bootstrap_ci95_high": hi,
+                "mean_paired_difference": comp["mean_diff"],
+                "t_ci95_low": comp["t_ci_low"],
+                "t_ci95_high": comp["t_ci_high"],
+                "p_value": comp["p_value"],
+                "bootstrap_ci95_low": comp["boot_ci_low"],
+                "bootstrap_ci95_high": comp["boot_ci_high"],
             })
+    p_adj = holm_bonferroni_adjust([r["p_value"] for r in paired_rows])
+    for r, pa in zip(paired_rows, p_adj):
+        r["p_holm"] = pa
     _write_csv(output_dir / "paired_differences.csv", paired_rows)
 
     summary_rows = []

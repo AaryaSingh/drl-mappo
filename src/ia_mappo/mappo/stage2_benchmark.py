@@ -24,6 +24,7 @@ import numpy as np
 
 from .adaptive_stopping import evaluate_policy_rollouts, run_mappo_adaptive
 from .baseline import default_hanabi_config, default_mpe_config
+from .stats import holm_bonferroni_adjust, paired_seed_comparison, summarize_seed_values
 
 METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("fixed_e4", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 4}),
@@ -111,16 +112,55 @@ HANABI_100M_METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
         },
     ),
 )
+# Fixed-depth SMAX control sweep + adaptive comparators (Section 3)
+FIXED_DEPTH_METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("fixed_e1", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 1, "CRITIC_EPOCHS": 4}),
+    ("fixed_e2", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 2, "CRITIC_EPOCHS": 4}),
+    ("fixed_e4", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 4, "CRITIC_EPOCHS": 4}),
+    ("fixed_e8", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4}),
+    ("kl_003", {"STOP_MODE": "kl_stop", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03}),
+    (
+        "hybrid_v25",
+        {"STOP_MODE": "kl_split_peak_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25},
+    ),
+    (
+        "hybrid_refit",
+        {"STOP_MODE": "kl_split_refit_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25},
+    ),
+)
+
+# Causal controls factorial covering Exp B (random/matched depth), Exp C (split x refit), Exp D (KL gate), Exp E (e0)
+CAUSAL_CONTROL_METHOD_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("fixed_e2", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 2, "CRITIC_EPOCHS": 4}),
+    ("fixed_e4", {"STOP_MODE": "fixed", "UPDATE_EPOCHS": 4, "CRITIC_EPOCHS": 4}),
+    ("split_rand_uniform", {"STOP_MODE": "random_depth", "SPLIT_CANDIDATES": True, "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "VAL_FRAC": 0.25}),
+    ("split_kl_rand_uniform", {"STOP_MODE": "kl_random_depth", "SPLIT_CANDIDATES": True, "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+    ("split_kl_only", {"STOP_MODE": "kl_stop", "SPLIT_CANDIDATES": True, "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+    ("ungated_heldout", {"STOP_MODE": "split_peak_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "VAL_FRAC": 0.25}),
+    ("hybrid_v25", {"STOP_MODE": "kl_split_peak_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+    ("hybrid_kl_g1", {"STOP_MODE": "kl_split_peak_g1", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+    ("hybrid_v125", {"STOP_MODE": "kl_split_peak_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.125}),
+    ("hybrid_refit_v125", {"STOP_MODE": "kl_split_refit_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.125}),
+    ("hybrid_refit", {"STOP_MODE": "kl_split_refit_g1_noskip", "UPDATE_EPOCHS": 8, "CRITIC_EPOCHS": 4, "TARGET_KL": 0.03, "VAL_FRAC": 0.25}),
+)
+
 METHOD_NAMES: tuple[str, ...] = (
+    "fixed_e1",
+    "fixed_e2",
     "fixed_e4",
     "fixed_e8",
     "kl_003",
     "kl_005",
     "split_peak_g1",
+    "split_rand_uniform",
+    "split_kl_rand_uniform",
+    "split_kl_only",
+    "ungated_heldout",
     "hybrid_kl_g1",
     "hybrid_kl_g1_noskip",
     "hybrid_v25",
     "hybrid_v125",
+    "hybrid_refit_v125",
     "hybrid_refit",
 )
 
@@ -234,7 +274,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         },
     },
     "smax_2s3z_stress_e32": {
-        "eval_envs": 64,
+        "eval_envs": 256,
         "eval_steps": 128,
         "mappo": {
             "ENV_NAME": "HeuristicEnemySMAX",
@@ -247,6 +287,70 @@ SCENARIOS: dict[str, dict[str, Any]] = {
             "NUM_MINIBATCHES": 4,
             "LR": 0.006,
             "CLIP_EPS": 0.3,
+        },
+    },
+    "smax_2s3z_half_e32": {
+        "eval_envs": 256,
+        "eval_steps": 128,
+        "mappo": {
+            "ENV_NAME": "HeuristicEnemySMAX",
+            "ENV_KWARGS": {"map_name": "2s3z"},
+            "NUM_ENVS": 32,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 524_288,
+            "FC_DIM_SIZE": 128,
+            "GRU_HIDDEN_DIM": 128,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.001,
+            "CLIP_EPS": 0.2,
+        },
+    },
+    "smax_2s3z_inter_e32": {
+        "eval_envs": 256,
+        "eval_steps": 128,
+        "mappo": {
+            "ENV_NAME": "HeuristicEnemySMAX",
+            "ENV_KWARGS": {"map_name": "2s3z"},
+            "NUM_ENVS": 32,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 524_288,
+            "FC_DIM_SIZE": 128,
+            "GRU_HIDDEN_DIM": 128,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.004,
+            "CLIP_EPS": 0.2,
+        },
+    },
+    "smax_2s3z_inter_c3_e32": {
+        "eval_envs": 256,
+        "eval_steps": 128,
+        "mappo": {
+            "ENV_NAME": "HeuristicEnemySMAX",
+            "ENV_KWARGS": {"map_name": "2s3z"},
+            "NUM_ENVS": 32,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 524_288,
+            "FC_DIM_SIZE": 128,
+            "GRU_HIDDEN_DIM": 128,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.004,
+            "CLIP_EPS": 0.3,
+        },
+    },
+    "smax_3s5z_nom_e32": {
+        "eval_envs": 128,
+        "eval_steps": 160,
+        "mappo": {
+            "ENV_NAME": "HeuristicEnemySMAX",
+            "ENV_KWARGS": {"map_name": "3s5z"},
+            "NUM_ENVS": 32,
+            "NUM_STEPS": 128,
+            "TOTAL_TIMESTEPS": 524_288,
+            "FC_DIM_SIZE": 128,
+            "GRU_HIDDEN_DIM": 128,
+            "NUM_MINIBATCHES": 4,
+            "LR": 0.002,
+            "CLIP_EPS": 0.2,
         },
     },
     "hanabi_nom_e32": {
@@ -421,6 +525,20 @@ PRESETS: dict[str, tuple[str, ...]] = {
         "smax_2s3z_nom_e32",
         "smax_2s3z_stress_e32",
     ),
+    "smax_fixed_dev": (
+        "smax_2s3z_half_e32",
+        "smax_2s3z_nom_e32",
+        "smax_2s3z_inter_e32",
+        "smax_2s3z_inter_c3_e32",
+        "smax_2s3z_stress_e32",
+    ),
+    "smax_causal": (
+        "smax_2s3z_nom_e32",
+        "smax_2s3z_stress_e32",
+    ),
+    "smax_3s5z": (
+        "smax_3s5z_nom_e32",
+    ),
 }
 
 
@@ -430,21 +548,29 @@ def run_stage2_seed(
     seed: int,
     preset: str = "full",
     code_version: str = "",
+    scenarios_filter: set[str] | None = None,
+    methods_filter: set[str] | None = None,
 ) -> dict[str, Any]:
     """Run all scenarios in `preset` across the preset's method suite for a single training seed."""
     t0 = time.perf_counter()
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    scenario_names = PRESETS[preset]
+    scenario_names = tuple(s for s in PRESETS[preset] if scenarios_filter is None or s in scenarios_filter)
     if "hanabi_100m" in preset:
         method_specs = HANABI_100M_METHOD_SPECS
-    elif preset.endswith("_zst"):
+    elif preset == "smax_fixed_dev":
+        method_specs = FIXED_DEPTH_METHOD_SPECS
+    elif preset == "smax_causal":
+        method_specs = CAUSAL_CONTROL_METHOD_SPECS
+    elif preset.endswith("_zst") or preset == "smax_3s5z":
         method_specs = ZST_METHOD_SPECS
     elif preset.endswith("_hybrid"):
         method_specs = HYBRID_METHOD_SPECS
     else:
         method_specs = METHOD_SPECS
+    if methods_filter is not None:
+        method_specs = tuple((m, ov) for m, ov in method_specs if m in methods_filter)
     records: list[dict[str, Any]] = []
     curves: dict[str, np.ndarray] = {}
 
@@ -501,6 +627,7 @@ def run_stage2_seed(
                         use_avail_actions=bool(ctx["use_avail_actions"]),
                         gru_hidden_dim=int(_cfg["GRU_HIDDEN_DIM"]),
                         seed=_eval_seed + c_idx * 31,
+                        require_complete_episodes=True,
                     )
                     m_entry = {
                         "seed": int(seed),
@@ -512,6 +639,12 @@ def run_stage2_seed(
                         "eval_return_mean": m_ev["eval_return_mean"],
                         "eval_return_se": m_ev["eval_return_se"],
                         "eval_complete_frac": m_ev["eval_complete_frac"],
+                        "eval_n_envs": m_ev["eval_n_envs"],
+                        "eval_n_completed": m_ev["eval_n_completed"],
+                        "eval_n_truncated": m_ev["eval_n_truncated"],
+                        "eval_ep_len_mean": m_ev["eval_ep_len_mean"],
+                        "eval_ep_len_median": m_ev["eval_ep_len_median"],
+                        "eval_ep_len_max": m_ev["eval_ep_len_max"],
                         "chunk_train_return": c_ret,
                         "chunk_chosen_epoch": c_ep,
                         "chunk_approx_kl": c_kl,
@@ -550,6 +683,7 @@ def run_stage2_seed(
                 use_avail_actions=bool(out["use_avail_actions"]),
                 gru_hidden_dim=int(cfg["GRU_HIDDEN_DIM"]),
                 seed=eval_seed,
+                require_complete_episodes=True,
             )
 
             m_arr = out["metrics"]
@@ -557,22 +691,52 @@ def run_stage2_seed(
             win_curve = np.asarray(m_arr["mean_win"], dtype=np.float64)
             ep_curve = np.asarray(m_arr["chosen_epoch"], dtype=np.float64)
             kl_curve = np.asarray(m_arr["approx_kl"], dtype=np.float64)
+            neg_val_curve = np.asarray(m_arr.get("accepted_neg_val", np.zeros_like(ep_curve)), dtype=np.float64)
+            # Max consecutive e=0 skip streak (stagnation check for Exp E)
+            cur_streak = max_streak = 0
+            for e_val in ep_curve:
+                if e_val < 0.5:
+                    cur_streak += 1
+                    max_streak = max(max_streak, cur_streak)
+                else:
+                    cur_streak = 0
             tail_k = max(1, len(ret_curve) // 10)
 
+            is_refit = str(cfg.get("STOP_MODE", "")).endswith("refit_g1_noskip") or "refit" in str(cfg.get("STOP_MODE", ""))
+            exec_actor_ep = float((2 if is_refit else 1) * int(cfg["UPDATE_EPOCHS"]))
+            exec_critic_ep = float(cfg.get("CRITIC_EPOCHS", cfg["UPDATE_EPOCHS"]))
+            val_frac = float(cfg.get("VAL_FRAC", 0.0)) if "split" in str(cfg.get("STOP_MODE", "")) else 0.0
             rec = {
                 "seed": int(seed),
                 "scenario": sc_name,
                 "method": m_name,
+                "stop_mode": str(cfg.get("STOP_MODE", "fixed")),
+                "val_frac": val_frac,
+                "executed_actor_epochs_per_update": exec_actor_ep,
+                "accepted_actor_epochs_per_update": float(np.mean(ep_curve)),
+                "executed_critic_epochs_per_update": exec_critic_ep,
+                "total_env_steps": int(len(ret_curve) * steps_per_update),
                 "eval_return_mean": ev["eval_return_mean"],
                 "eval_return_se": ev["eval_return_se"],
                 "eval_win_rate": ev["eval_win_rate"],
                 "eval_complete_frac": ev["eval_complete_frac"],
+                "eval_n_envs": ev["eval_n_envs"],
+                "eval_n_completed": ev["eval_n_completed"],
+                "eval_n_truncated": ev["eval_n_truncated"],
+                "eval_n_env_time_limit": ev["eval_n_env_time_limit"],
+                "eval_ep_len_mean": ev["eval_ep_len_mean"],
+                "eval_ep_len_min": ev["eval_ep_len_min"],
+                "eval_ep_len_median": ev["eval_ep_len_median"],
+                "eval_ep_len_p95": ev["eval_ep_len_p95"],
+                "eval_ep_len_max": ev["eval_ep_len_max"],
                 "auc_return": float(np.nanmean(ret_curve)),
                 "final_10pct_return": float(np.nanmean(ret_curve[-tail_k:])),
                 "auc_win_rate": float(np.nanmean(win_curve)) if np.any(np.isfinite(win_curve)) else float("nan"),
                 "final_10pct_win_rate": float(np.nanmean(win_curve[-tail_k:])) if np.any(np.isfinite(win_curve)) else float("nan"),
                 "mean_chosen_epoch": float(np.mean(ep_curve)),
                 "frac_e0": float(np.mean(ep_curve < 0.5)),
+                "max_e0_streak": int(max_streak),
+                "frac_neg_val_accepted": float(np.mean(neg_val_curve)),
                 "mean_approx_kl": float(np.mean(kl_curve)),
                 "runtime_s": float(time.perf_counter() - t_run),
             }
@@ -666,33 +830,91 @@ def summarize_stage2(
                 "mean_chosen_epoch": float(np.mean([r["mean_chosen_epoch"] for r in rs])),
                 "frac_e0": float(np.mean([r["frac_e0"] for r in rs])),
                 "mean_approx_kl": float(np.mean([r["mean_approx_kl"] for r in rs])),
+                "mean_executed_actor_epochs": float(np.nanmean([r.get("executed_actor_epochs_per_update", np.nan) for r in rs])),
                 "mean_runtime_s": float(np.mean([r["runtime_s"] for r in rs])),
             }
+            ev_stat = summarize_seed_values(eval_ret)
+            row["eval_return_t_ci_lo"] = ev_stat["t_ci_low"]
+            row["eval_return_t_ci_hi"] = ev_stat["t_ci_high"]
+            row["eval_win_std"] = float(np.nanstd(eval_win, ddof=1)) if np.sum(np.isfinite(eval_win)) > 1 else float("nan")
             for ref in ("fixed_e4", "fixed_e8", "kl_003", "kl_005", "hybrid_v25"):
                 if by_method[ref]:
                     ref_eval = np.array([by_method[ref][s]["eval_return_mean"] for s in common_seeds], dtype=np.float64)
                     ref_auc = np.array([by_method[ref][s]["auc_return"] for s in common_seeds], dtype=np.float64)
                     d_ev, lo_ev, hi_ev = _paired_boot_ci(eval_ret, ref_eval, n_boot, rng)
                     d_au, lo_au, hi_au = _paired_boot_ci(auc_ret, ref_auc, n_boot, rng)
+                    t_comp = paired_seed_comparison(eval_ret, ref_eval, n_boot=n_boot, seed=int(seed))
                     row[f"deval_vs_{ref}"] = d_ev
                     row[f"deval_vs_{ref}_lo"] = lo_ev
                     row[f"deval_vs_{ref}_hi"] = hi_ev
+                    row[f"deval_vs_{ref}_t_lo"] = t_comp["t_ci_low"]
+                    row[f"deval_vs_{ref}_t_hi"] = t_comp["t_ci_high"]
+                    row[f"deval_vs_{ref}_p"] = t_comp["p_value"]
                     row[f"dauc_vs_{ref}"] = d_au
                     row[f"dauc_vs_{ref}_lo"] = lo_au
                     row[f"dauc_vs_{ref}_hi"] = hi_au
+                    if np.all(np.isfinite(eval_win)):
+                        ref_win = np.array([by_method[ref][s]["eval_win_rate"] for s in common_seeds], dtype=np.float64)
+                        w_comp = paired_seed_comparison(eval_win, ref_win, n_boot=n_boot, seed=int(seed))
+                        row[f"dwin_vs_{ref}"] = w_comp["mean_diff"]
+                        row[f"dwin_vs_{ref}_t_lo"] = w_comp["t_ci_low"]
+                        row[f"dwin_vs_{ref}_t_hi"] = w_comp["t_ci_high"]
+                        row[f"dwin_vs_{ref}_p"] = w_comp["p_value"]
             summary_rows.append(row)
 
     _write_csv(output_dir / "stage2_summary.csv", summary_rows)
-    report = _render_report(summary_rows, n_seed_files=len(paths), n_boot=n_boot)
+
+    rob_rows: list[dict[str, Any]] = []
+    if len(scenarios) >= 2:
+        by_method_all: dict[str, list[dict[str, Any]]] = {}
+        for r in summary_rows:
+            by_method_all.setdefault(r["method"], []).append(r)
+        best_fixed_by_sc: dict[str, float] = {}
+        for sc in scenarios:
+            sc_fixed = [
+                r["eval_win_mean"] if np.isfinite(r["eval_win_mean"]) else r["eval_return_mean"]
+                for r in summary_rows
+                if r["scenario"] == sc and str(r["method"]).startswith("fixed_")
+            ]
+            if sc_fixed:
+                best_fixed_by_sc[sc] = float(np.max(sc_fixed))
+        for m, m_rows in by_method_all.items():
+            use_win = all(np.isfinite(r["eval_win_mean"]) for r in m_rows)
+            vals = np.array([r["eval_win_mean"] if use_win else r["eval_return_mean"] for r in m_rows], dtype=np.float64)
+            gaps = [
+                vals[i] - best_fixed_by_sc[m_rows[i]["scenario"]]
+                for i in range(len(m_rows))
+                if m_rows[i]["scenario"] in best_fixed_by_sc
+            ]
+            rob_rows.append({
+                "method": m,
+                "metric": "win_rate" if use_win else "eval_return",
+                "n_scenarios": len(m_rows),
+                "grid_mean": float(np.mean(vals)),
+                "worst_case": float(np.min(vals)),
+                "q25": float(np.percentile(vals, 25)),
+                "mean_gap_vs_best_fixed": float(np.mean(gaps)) if gaps else float("nan"),
+                "worst_gap_vs_best_fixed": float(np.min(gaps)) if gaps else float("nan"),
+            })
+        (output_dir / "stage2_robustness.json").write_text(json.dumps(rob_rows, indent=2) + "\n")
+
+    report = _render_report(summary_rows, n_seed_files=len(paths), n_boot=n_boot, robustness_rows=rob_rows)
     (output_dir / "stage2_report.md").write_text(report)
     return {
         "n_seeds": len(paths),
         "n_rows": len(summary_rows),
+        "robustness": rob_rows,
         "report_path": str(output_dir / "stage2_report.md"),
     }
 
 
-def _render_report(rows: list[dict[str, Any]], *, n_seed_files: int, n_boot: int) -> str:
+def _render_report(
+    rows: list[dict[str, Any]],
+    *,
+    n_seed_files: int,
+    n_boot: int,
+    robustness_rows: list[dict[str, Any]] | None = None,
+) -> str:
     scenarios = sorted({r["scenario"] for r in rows})
     lines = [
         "# Stage 2 Online JaxMARL MAPPO Benchmark: Split-Batch Peak-Rollback (`split_peak_g1`)",
@@ -735,6 +957,19 @@ def _render_report(rows: list[dict[str, Any]], *, n_seed_files: int, n_boot: int
                 f"{r['mean_chosen_epoch']:.2f} | {100 * r['frac_e0']:.1f}% | {r['mean_approx_kl']:.4f} | {d4} | {d2} | {dk} |"
             )
         lines.append("")
+    if robustness_rows:
+        lines.extend([
+            "## Cross-Scenario Robustness Summary",
+            "",
+            "| Method | Metric | Grid Mean | Worst Case | Q25 | Mean Gap vs Best Fixed | Worst Gap vs Best Fixed |",
+            "|---|---|---:|---:|---:|---:|---:|",
+        ])
+        for rr in robustness_rows:
+            lines.append(
+                f"| `{rr['method']}` | `{rr['metric']}` | {rr['grid_mean']:.4f} | {rr['worst_case']:.4f} | "
+                f"{rr['q25']:.4f} | {rr['mean_gap_vs_best_fixed']:+.4f} | {rr['worst_gap_vs_best_fixed']:+.4f} |"
+            )
+        lines.append("")
     return "\n".join(lines) + "\n"
 
 
@@ -755,6 +990,8 @@ def main() -> None:
     p_run.add_argument("--output", type=Path, required=True)
     p_run.add_argument("--seed", type=int, required=True)
     p_run.add_argument("--preset", choices=sorted(PRESETS), default="full")
+    p_run.add_argument("--scenarios", nargs="*", default=None)
+    p_run.add_argument("--methods", nargs="*", default=None)
     p_run.add_argument("--code-version", type=str, default="")
     p_agg = sub.add_parser("aggregate", help="Pool seed_* outputs into CSV and Markdown report.")
     p_agg.add_argument("--input", type=Path, required=True)
@@ -764,7 +1001,14 @@ def main() -> None:
     args = p.parse_args()
     if args.command == "run":
         out = args.output / f"seed_{args.seed}"
-        res = run_stage2_seed(out, seed=args.seed, preset=args.preset, code_version=args.code_version)
+        res = run_stage2_seed(
+            out,
+            seed=args.seed,
+            preset=args.preset,
+            code_version=args.code_version,
+            scenarios_filter=set(args.scenarios) if args.scenarios else None,
+            methods_filter=set(args.methods) if args.methods else None,
+        )
         print(f"Completed seed {args.seed} ({len(res['records'])} runs) in {res['runtime_s']:.1f}s")
     else:
         out = args.output if args.output is not None else args.input / "analysis"

@@ -9,8 +9,8 @@ pytest.importorskip("jaxmarl")
 import numpy as np
 
 from ia_mappo.mappo.adaptive_stopping import _split_actors_by_env, evaluate_policy_rollouts, run_mappo_adaptive
-from ia_mappo.mappo.baseline import default_mpe_config
-from ia_mappo.mappo.stage2_benchmark import run_stage2_seed, summarize_stage2
+from ia_mappo.mappo.baseline import default_mpe_config, run_mappo_instrumented
+from ia_mappo.mappo.stage2_benchmark import PRESETS, run_stage2_seed, summarize_stage2
 
 
 def test_split_actors_by_env_preserves_agent_grouping() -> None:
@@ -77,3 +77,41 @@ def test_stage2_smoke_and_aggregate(tmp_path: Path) -> None:
     assert "hybrid_v125" in report
     assert "hybrid_refit" in report
     assert "smoke_mpe_zst" in report
+
+
+def test_causal_control_stop_modes_and_constant_penalty_oc() -> None:
+    base = default_mpe_config(
+        ENV_NAME="MPE_simple_spread_v3",
+        NUM_ENVS=8,
+        NUM_STEPS=32,
+        TOTAL_TIMESTEPS=512,
+        FC_DIM_SIZE=32,
+        GRU_HIDDEN_DIM=32,
+        UPDATE_EPOCHS=4,
+        NUM_MINIBATCHES=2,
+        LR=0.003,
+    )
+    for mode, extra in (
+        ("random_depth", {"SPLIT_CANDIDATES": True, "VAL_FRAC": 0.25, "RAND_DEPTH_PROBS": [0.0, 0.25, 0.25, 0.25, 0.25]}),
+        ("kl_random_depth", {"SPLIT_CANDIDATES": True, "VAL_FRAC": 0.25, "TARGET_KL": 0.03}),
+        ("split_peak_g1_noskip", {"VAL_FRAC": 0.25}),
+    ):
+        out = run_mappo_adaptive(dict(base, STOP_MODE=mode, **extra), jax.random.PRNGKey(1))
+        ep = out["metrics"]["chosen_epoch"]
+        assert np.all((ep >= 0) & (ep <= 4))
+        if mode == "split_peak_g1_noskip":
+            assert np.all(ep >= 1)
+        if mode == "kl_random_depth":
+            assert np.all(out["metrics"]["approx_kl"] <= 0.03 + 1e-6)
+
+    # Constant-per-epoch penalty in oc_mappo
+    cfg_const = dict(
+        base,
+        OPTIMIZER_MODE="oc_mappo",
+        OC_ESTIMATOR="constant_per_epoch",
+        OC_CONST_PENALTY=10.0,  # large penalty forces epoch 0 fallback when ep>0 gain < 10
+        KL_LIMIT=0.5,
+    )
+    res_c = run_mappo_instrumented(cfg_const, jax.random.PRNGKey(0))
+    assert all(float(h["selected_epoch"]) == 0.0 for h in res_c["history"])
+    assert "smax_fixed_dev" in PRESETS and "smax_causal" in PRESETS and "smax_3s5z" in PRESETS

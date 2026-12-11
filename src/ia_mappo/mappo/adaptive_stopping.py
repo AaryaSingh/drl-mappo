@@ -27,6 +27,7 @@ import numpy as np
 import optax
 from flax.training.train_state import TrainState
 
+from .eval import infer_env_max_steps, summarize_episode_completion
 from .baseline import (
     ActorRNN,
     CriticRNN,
@@ -82,7 +83,10 @@ def run_mappo_adaptive(
     valid_modes = (
         "fixed",
         "kl_stop",
+        "random_depth",
+        "kl_random_depth",
         "split_peak_g1",
+        "split_peak_g1_noskip",
         "kl_split_peak_g1",
         "kl_split_peak_g1_noskip",
         "kl_split_refit_g1_noskip",
@@ -91,8 +95,9 @@ def run_mappo_adaptive(
         raise ValueError(f"Unknown STOP_MODE: {stop_mode}")
     target_kl = float(cfg_in.get("TARGET_KL", 0.03))
     val_frac = float(cfg_in.get("VAL_FRAC", 0.25))
-    use_split = stop_mode in (
+    use_split = bool(cfg_in.get("SPLIT_CANDIDATES", False)) or stop_mode in (
         "split_peak_g1",
+        "split_peak_g1_noskip",
         "kl_split_peak_g1",
         "kl_split_peak_g1_noskip",
         "kl_split_refit_g1_noskip",
@@ -105,6 +110,30 @@ def run_mappo_adaptive(
     num_minibatches = int(cfg["NUM_MINIBATCHES"])
     update_epochs = int(cfg["UPDATE_EPOCHS"])
     critic_epochs = int(cfg_in.get("CRITIC_EPOCHS", update_epochs))
+
+    # Optional random-depth distributions (global or 3-stage early/mid/late) for causal control Exp B/D.
+    raw_probs = cfg_in.get("RAND_DEPTH_PROBS")
+    if raw_probs is None:
+        p_arr = np.zeros((update_epochs + 1,), dtype=np.float32)
+        p_arr[1:] = 1.0 / float(max(update_epochs, 1))
+    else:
+        p_arr = np.asarray(raw_probs, dtype=np.float32)
+        if p_arr.shape != (update_epochs + 1,):
+            raise ValueError(f"RAND_DEPTH_PROBS must have length UPDATE_EPOCHS+1 ({update_epochs + 1}), got {p_arr.shape}")
+        p_arr = p_arr / np.maximum(np.sum(p_arr), 1e-12)
+    rand_depth_logits = jnp.log(jnp.maximum(jnp.asarray(p_arr), 1e-12))
+
+    raw_stage_probs = cfg_in.get("RAND_DEPTH_STAGE_PROBS")
+    if raw_stage_probs is None:
+        rand_stage_logits = jnp.tile(rand_depth_logits[None, :], (3, 1))
+        has_stage_probs = False
+    else:
+        sp_arr = np.asarray(raw_stage_probs, dtype=np.float32)
+        if sp_arr.shape != (3, update_epochs + 1):
+            raise ValueError(f"RAND_DEPTH_STAGE_PROBS must have shape (3, {update_epochs + 1}), got {sp_arr.shape}")
+        sp_arr = sp_arr / np.maximum(np.sum(sp_arr, axis=1, keepdims=True), 1e-12)
+        rand_stage_logits = jnp.log(jnp.maximum(jnp.asarray(sp_arr), 1e-12))
+        has_stage_probs = True
 
     if use_split:
         n_val_envs = max(1, int(round(num_envs * val_frac)))
@@ -405,7 +434,7 @@ def run_mappo_adaptive(
             a_ts_next, l_info = jax.lax.scan(_actor_minibatch_update, a_ts, mbs)
             ep_kl = l_info["approx_kl"].mean()
 
-            if stop_mode == "split_peak_g1":
+            if stop_mode in ("split_peak_g1", "split_peak_g1_noskip"):
                 val_g1, _ = _eval_g1_on_subset(a_ts_next.params, ac_ih_va, tb_va, adv_va, n_val_envs)
                 better = val_g1 > best_score
                 best_a_ts = jax.tree.map(lambda n, o: jnp.where(better, n, o), a_ts_next, best_a_ts)
@@ -426,6 +455,16 @@ def run_mappo_adaptive(
                 stopped = stopped | exceeded
                 next_carry = (a_ts_next, best_a_ts, best_score, chosen_ep, chosen_kl, stopped, u_rng)
                 return next_carry, (l_info, val_g1)
+            elif stop_mode in ("random_depth", "kl_random_depth"):
+                exceeded = (ep_kl > target_kl) if stop_mode == "kl_random_depth" else jnp.array(False)
+                # target_rand_ep captured via best_score (int cast or float round) below
+                still_ok = (epoch_idx < rand_target_ep) & (~stopped) & (~exceeded)
+                best_a_ts = jax.tree.map(lambda n, o: jnp.where(still_ok, n, o), a_ts_next, best_a_ts)
+                chosen_ep = jnp.where(still_ok, epoch_idx + 1, chosen_ep)
+                chosen_kl = jnp.where(still_ok, ep_kl, chosen_kl)
+                stopped = stopped | exceeded | (epoch_idx + 1 >= rand_target_ep)
+                next_carry = (a_ts_next, best_a_ts, best_score, chosen_ep, chosen_kl, stopped, u_rng)
+                return next_carry, (l_info, jnp.array(0.0, dtype=jnp.float32))
             elif stop_mode == "kl_stop":
                 exceeded = ep_kl > target_kl
                 still_ok = (~stopped) & (~exceeded)
@@ -440,10 +479,19 @@ def run_mappo_adaptive(
                 return next_carry, (l_info, jnp.array(0.0, dtype=jnp.float32))
 
         init_best_score = jnp.array(
-            -jnp.inf if stop_mode in ("kl_split_peak_g1_noskip", "kl_split_refit_g1_noskip") else 0.0,
+            -jnp.inf
+            if stop_mode in ("split_peak_g1_noskip", "kl_split_peak_g1_noskip", "kl_split_refit_g1_noskip")
+            else 0.0,
             dtype=jnp.float32,
         )
-        rng_actor_loop, rng_refit_loop = jax.random.split(rng_actor_loop)
+        rng_actor_loop, rng_refit_loop, rng_depth_draw = jax.random.split(rng_actor_loop, 3)
+        if has_stage_probs:
+            u_idx_est = actor_ts0.step // max(num_minibatches * update_epochs, 1)
+            stage_idx = jnp.minimum((3 * u_idx_est) // max(int(cfg["NUM_UPDATES"]), 1), 2)
+            step_logits = rand_stage_logits[stage_idx]
+        else:
+            step_logits = rand_depth_logits
+        rand_target_ep = jax.random.categorical(rng_depth_draw, step_logits).astype(jnp.int32)
         init_actor_carry = (
             actor_ts0,
             actor_ts0,
@@ -514,6 +562,7 @@ def run_mappo_adaptive(
             "approx_kl": chosen_kl,
             "clip_frac": epoch_l_info["clip_frac"].mean(),
             "chosen_epoch": chosen_ep.astype(jnp.float32),
+            "accepted_neg_val": ((chosen_ep >= 1) & (best_val_g1 < 0.0)).astype(jnp.float32),
             "best_val_g1": jnp.where(jnp.isfinite(best_val_g1), best_val_g1, 0.0),
             "last_val_g1": epoch_val_g1[-1],
         }
@@ -597,21 +646,41 @@ def evaluate_policy_rollouts(
     use_avail_actions: bool,
     gru_hidden_dim: int,
     seed: int,
-) -> dict[str, float]:
-    """Evaluate a trained actor on `num_envs` independent held-out episodes."""
+    max_steps: int | None = None,
+    require_complete_episodes: bool = True,
+    env_max_steps: int | None = None,
+    gamma: float | None = None,
+) -> dict[str, Any]:
+    """Evaluate a trained actor on `num_envs` independent held-out episodes (1 complete ep/env).
+
+    Extends rollouts chunk-by-chunk up to `max_steps` whenever any environment remains incomplete,
+    recording only the first completed episode per environment. Never silently drops unfinished
+    episodes or substitutes unfinished returns when no episodes finish.
+    """
+    n_envs = int(num_envs)
+    chunk_steps = max(1, int(num_steps))
+    inferred_env_max = infer_env_max_steps(env) if env_max_steps is None else int(env_max_steps)
+    if max_steps is None:
+        floor_cap = (inferred_env_max + 32) if inferred_env_max is not None else 256
+        effective_max_steps = max(chunk_steps * 4, floor_cap)
+    else:
+        effective_max_steps = max(1, int(max_steps))
+
     num_agents = int(env.num_agents)
-    num_actors = num_agents * int(num_envs)
-    action_dim = int(env.action_space(env.agents[0]).n)
+    num_actors = num_agents * n_envs
 
     @jax.jit
-    def _eval(key: jax.Array):
+    def _init_eval(key: jax.Array):
         key, k_reset = jax.random.split(key)
-        obsv, env_state = jax.vmap(env.reset, in_axes=(0,))(jax.random.split(k_reset, num_envs))
-        ac_h = ScannedRNN.initialize_carry(num_actors, gru_hidden_dim)
+        obsv, env_state = jax.vmap(env.reset, in_axes=(0,))(jax.random.split(k_reset, n_envs))
+        ac_h = ScannedRNN.initialize_carry(num_actors, int(gru_hidden_dim))
         last_done = jnp.zeros((num_actors,), dtype=bool)
+        return (env_state, obsv, last_done, ac_h, key)
 
-        def _step(carry, _u):
-            es, obs, done_prev, h, k = carry
+    @jax.jit
+    def _eval_chunk(carry: Any):
+        def _step(c, _u):
+            es, obs, done_prev, h, k = c
             k, k_act, k_step = jax.random.split(k, 3)
             obs_b = batchify(obs, env.agents, num_actors)
             if use_avail_actions and hasattr(env, "get_avail_actions"):
@@ -622,41 +691,115 @@ def evaluate_policy_rollouts(
                 ac_in = (obs_b[None, :], done_prev[None, :])
             h_next, pi = actor_network.apply(actor_params, h, ac_in)
             act = pi.sample(seed=k_act)
-            env_act = {a: v.squeeze() for a, v in unbatchify(act, env.agents, num_envs, num_agents).items()}
+            env_act = {a: v.squeeze(-1) for a, v in unbatchify(act, env.agents, n_envs, num_agents).items()}
             obsv_n, es_n, rew, done_n, info = jax.vmap(env.step, in_axes=(0, 0, 0))(
-                jax.random.split(k_step, num_envs), es, env_act
+                jax.random.split(k_step, n_envs), es, env_act
             )
             done_b = batchify(done_n, env.agents, num_actors).squeeze()
-            done_all = done_n["__all__"]
+            done_all = done_n["__all__"].astype(jnp.bool_)
+            rew_team = jnp.mean(jnp.stack([rew[a] for a in env.agents], axis=-1), axis=-1)
             ret_ep = info["returned_episode_returns"]
-            # ret_ep has shape (num_envs,) or (num_envs, num_agents); take mean over agents if 2D
             if ret_ep.ndim == 2:
                 ret_ep = jnp.mean(ret_ep, axis=-1)
-            win_ep = info.get("returned_won_episode", jnp.full((num_envs,), jnp.nan))
+            win_ep = info.get("returned_won_episode", jnp.full((n_envs,), jnp.nan))
             if win_ep.ndim == 2:
                 win_ep = jnp.mean(win_ep, axis=-1)
-            return (es_n, obsv_n, done_b, h_next, k), (done_all, ret_ep, win_ep)
+            trunc_ep = info.get("truncated", jnp.full((n_envs,), False))
+            if hasattr(trunc_ep, "ndim") and trunc_ep.ndim == 2:
+                trunc_ep = jnp.any(trunc_ep, axis=-1)
+            return (es_n, obsv_n, done_b, h_next, k), (done_all, ret_ep, win_ep, rew_team, trunc_ep)
 
-        _, (done_seq, ret_seq, win_seq) = jax.lax.scan(_step, (env_state, obsv, last_done, ac_h, key), None, num_steps)
-        # First completed episode per env
-        has_done = jnp.any(done_seq, axis=0)
-        first_idx = jnp.argmax(done_seq, axis=0)
-        env_idx = jnp.arange(num_envs)
-        first_ret = ret_seq[first_idx, env_idx]
-        first_win = win_seq[first_idx, env_idx]
-        return has_done, first_ret, first_win
+        return jax.lax.scan(_step, carry, None, chunk_steps)
 
-    has_done, first_ret, first_win = _eval(jax.random.PRNGKey(int(seed)))
-    has_done_np = np.asarray(has_done, dtype=bool)
-    ret_np = np.asarray(first_ret, dtype=np.float64)
-    win_np = np.asarray(first_win, dtype=np.float64)
-    done_frac = float(np.mean(has_done_np))
-    valid_ret = ret_np[has_done_np] if np.any(has_done_np) else ret_np
-    valid_win = win_np[has_done_np] if np.any(has_done_np) else win_np
-    win_mean = float(np.nanmean(valid_win)) if np.any(np.isfinite(valid_win)) else float("nan")
+    carry = _init_eval(jax.random.PRNGKey(int(seed)))
+    completed = np.zeros((n_envs,), dtype=bool)
+    first_ret = np.full((n_envs,), np.nan, dtype=np.float64)
+    first_win = np.full((n_envs,), np.nan, dtype=np.float64)
+    first_len = np.full((n_envs,), np.nan, dtype=np.float64)
+    first_env_trunc = np.zeros((n_envs,), dtype=bool)
+    disc_accum = np.zeros((n_envs,), dtype=np.float64)
+    first_disc = np.full((n_envs,), np.nan, dtype=np.float64)
+    gamma_val = 0.99 if gamma is None else float(gamma)
+
+    steps_executed = 0
+    extensions_used = 0
+    while steps_executed < effective_max_steps and not np.all(completed):
+        if steps_executed > 0:
+            extensions_used += 1
+        carry, (done_seq, ret_seq, win_seq, rew_seq, trunc_seq) = _eval_chunk(carry)
+        valid_t = min(chunk_steps, effective_max_steps - steps_executed)
+        done_np = np.asarray(done_seq[:valid_t], dtype=bool)
+        ret_np = np.asarray(ret_seq[:valid_t], dtype=np.float64)
+        win_np = np.asarray(win_seq[:valid_t], dtype=np.float64)
+        rew_np = np.asarray(rew_seq[:valid_t], dtype=np.float64)
+        trunc_np = np.asarray(trunc_seq[:valid_t], dtype=bool)
+
+        for t_idx in range(valid_t):
+            g_t = steps_executed + t_idx
+            active_mask = ~completed
+            if not np.any(active_mask):
+                break
+            disc_accum[active_mask] += (gamma_val ** g_t) * rew_np[t_idx, active_mask]
+            done_here = active_mask & done_np[t_idx]
+            if np.any(done_here):
+                first_ret[done_here] = ret_np[t_idx, done_here]
+                first_win[done_here] = win_np[t_idx, done_here]
+                first_len[done_here] = float(g_t + 1)
+                first_disc[done_here] = disc_accum[done_here]
+                first_env_trunc[done_here] = trunc_np[t_idx, done_here]
+                completed[done_here] = True
+
+        steps_executed += valid_t
+
+    comp_meta = summarize_episode_completion(
+        first_len, completed, env_max_steps=inferred_env_max, prefix="eval_"
+    )
+    if np.any(first_env_trunc):
+        comp_meta["eval_n_env_time_limit"] = int(np.sum(completed & first_env_trunc))
+
+    n_completed = comp_meta["eval_n_completed"]
+    done_frac = comp_meta["eval_complete_frac"]
+
+    if require_complete_episodes and n_completed < n_envs:
+        raise ValueError(
+            f"Incomplete evaluation episodes: completed {n_completed}/{n_envs} "
+            f"({done_frac:.3f}) within max_steps={effective_max_steps} "
+            f"(extensions={extensions_used})."
+        )
+
+    subset_ret_mean = float(np.mean(first_ret[completed])) if n_completed > 0 else float("nan")
+    subset_ret_se = (
+        float(np.std(first_ret[completed], ddof=1) / np.sqrt(n_completed))
+        if n_completed >= 2
+        else (0.0 if n_completed == 1 else float("nan"))
+    )
+    fin_win_comp = first_win[completed]
+    subset_win_mean = (
+        float(np.nanmean(fin_win_comp)) if (n_completed > 0 and np.any(np.isfinite(fin_win_comp))) else float("nan")
+    )
+
+    if n_completed == n_envs and n_envs > 0:
+        eval_ret_mean = subset_ret_mean
+        eval_ret_se = subset_ret_se
+        eval_disc_mean = float(np.mean(first_disc))
+        eval_win_mean = subset_win_mean
+    else:
+        # Never report partial/censored subset or unfinished returns as full `eval_return_mean`.
+        eval_ret_mean = float("nan")
+        eval_ret_se = float("nan")
+        eval_disc_mean = float("nan")
+        eval_win_mean = float("nan")
+
     return {
-        "eval_return_mean": float(np.mean(valid_ret)),
-        "eval_return_se": float(np.std(valid_ret, ddof=1) / np.sqrt(max(len(valid_ret), 1))),
-        "eval_win_rate": win_mean,
-        "eval_complete_frac": done_frac,
+        "eval_return_mean": eval_ret_mean,
+        "eval_return_se": eval_ret_se,
+        "eval_disc_return_mean": eval_disc_mean,
+        "eval_win_rate": eval_win_mean,
+        "eval_completed_subset_return_mean": subset_ret_mean,
+        "eval_completed_subset_win_rate": subset_win_mean,
+        "eval_truncated": bool(n_completed < n_envs),
+        "eval_steps_executed": int(steps_executed),
+        "eval_extensions_used": int(extensions_used),
+        "eval_env_max_steps": -1 if inferred_env_max is None else int(inferred_env_max),
+        **comp_meta,
     }

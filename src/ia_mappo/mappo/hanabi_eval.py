@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from .baseline import ScannedRNN
-from .eval import split_eval_keys
+from .eval import split_eval_keys, summarize_episode_completion
 
 
 def _mean_and_se(vals: np.ndarray) -> tuple[float, float]:
@@ -39,22 +39,19 @@ def make_hanabi_pair_evaluator(
     play_hi = int(2 * env.hand_size)
 
     @jax.jit
-    def _rollout_pair(
-        params_0: Any,
-        params_1: Any,
-        reset_key: jax.Array,
-        env_step_seed: jax.Array,
-        act_seed: jax.Array,
-    ):
+    def _init_pair(reset_key: jax.Array):
         reset_keys = jax.random.split(reset_key, n_eval_envs)
         obsv, env_state = jax.vmap(env.reset, in_axes=(0,))(reset_keys)
         h0 = ScannedRNN.initialize_carry(n_eval_envs, int(gru_dim_0))
         h1 = ScannedRNN.initialize_carry(n_eval_envs, int(gru_dim_1))
         last_done_0 = jnp.zeros((n_eval_envs,), dtype=bool)
         last_done_1 = jnp.zeros((n_eval_envs,), dtype=bool)
+        return (env_state, obsv, last_done_0, last_done_1, h0, h1)
 
-        def _step_fn(carry, keys_step):
-            es, last_obs, d0, d1, c0, c1 = carry
+    @jax.jit
+    def _chunk_pair(params_0: Any, params_1: Any, carry: Any, env_step_seed: jax.Array, act_seed: jax.Array):
+        def _step_fn(c, keys_step):
+            es, last_obs, d0, d1, c0, c1 = c
             k_act, k_env = keys_step
             k_a0, k_a1 = jax.random.split(k_act, 2)
 
@@ -100,13 +97,48 @@ def make_hanabi_pair_evaluator(
 
         act_keys = jax.random.split(act_seed, eval_steps)
         step_keys = jax.random.split(env_step_seed, eval_steps)
-        _, outs = jax.lax.scan(
-            _step_fn,
-            (env_state, obsv, last_done_0, last_done_1, h0, h1),
-            (act_keys, step_keys),
-        )
-        return outs  # (rew_te, done_te, out_lives_te, act0_te, act1_te, active0_te, active1_te)
+        return jax.lax.scan(_step_fn, carry, (act_keys, step_keys))
 
+    def _rollout_pair(
+        params_0: Any,
+        params_1: Any,
+        reset_key: jax.Array,
+        env_step_seed: jax.Array,
+        act_seed: jax.Array,
+    ):
+        carry = _init_pair(reset_key)
+        _, outs = _chunk_pair(params_0, params_1, carry, env_step_seed, act_seed)
+        return outs
+
+    def _rollout_pair_complete(
+        params_0: Any,
+        params_1: Any,
+        reset_key: jax.Array,
+        env_step_seed: jax.Array,
+        act_seed: jax.Array,
+        max_steps: int | None = None,
+    ):
+        cap = max(int(eval_steps) * 4, 256) if max_steps is None else max(1, int(max_steps))
+        carry = _init_pair(reset_key)
+        chunks: list[tuple[np.ndarray, ...]] = []
+        completed = np.zeros((n_eval_envs,), dtype=bool)
+        steps_run = 0
+        k_env_cur, k_act_cur = env_step_seed, act_seed
+        while steps_run < cap and not np.all(completed):
+            if steps_run == 0:
+                ke_use, ka_use = env_step_seed, act_seed
+            else:
+                k_env_cur, ke_use = jax.random.split(k_env_cur)
+                k_act_cur, ka_use = jax.random.split(k_act_cur)
+            carry, outs = _chunk_pair(params_0, params_1, carry, ke_use, ka_use)
+            valid_t = min(int(eval_steps), cap - steps_run)
+            outs_np = tuple(np.asarray(x)[:valid_t] for x in outs)
+            chunks.append(outs_np)
+            completed |= np.any(outs_np[1], axis=0)
+            steps_run += valid_t
+        return tuple(np.concatenate([c[i] for c in chunks], axis=0) for i in range(len(chunks[0])))
+
+    _rollout_pair.rollout_complete = _rollout_pair_complete  # type: ignore[attr-defined]
     return _rollout_pair
 
 
@@ -127,14 +159,17 @@ def make_hanabi_selfplay_evaluator(
     hint_hi = int(hint_lo + env.num_colors * (n_ag - 1))
 
     @jax.jit
-    def _rollout(actor_params: Any, reset_key: jax.Array, env_step_seed: jax.Array, act_seed: jax.Array):
+    def _init_sp(reset_key: jax.Array):
         reset_keys = jax.random.split(reset_key, n_eval_envs)
         obsv, env_state = jax.vmap(env.reset, in_axes=(0,))(reset_keys)
         h0 = ScannedRNN.initialize_carry(n_actors, int(gru_dim))
         last_done = jnp.zeros((n_actors,), dtype=bool)
+        return (env_state, obsv, last_done, h0)
 
-        def _step(carry, keys_step):
-            es, last_obs, ld, h = carry
+    @jax.jit
+    def _chunk_sp(actor_params: Any, carry: Any, env_step_seed: jax.Array, act_seed: jax.Array):
+        def _step(c, keys_step):
+            es, last_obs, ld, h = c
             ka, ke = keys_step
             av = jax.vmap(env.get_avail_actions)(es.env_state)
             obs_b = jnp.stack([last_obs[a] for a in env.agents]).reshape((n_actors, -1))
@@ -165,9 +200,41 @@ def make_hanabi_selfplay_evaluator(
 
         aks = jax.random.split(act_seed, eval_steps)
         eks = jax.random.split(env_step_seed, eval_steps)
-        _, outs = jax.lax.scan(_step, (env_state, obsv, last_done, h0), (aks, eks))
+        return jax.lax.scan(_step, carry, (aks, eks))
+
+    def _rollout(actor_params: Any, reset_key: jax.Array, env_step_seed: jax.Array, act_seed: jax.Array):
+        carry = _init_sp(reset_key)
+        _, outs = _chunk_sp(actor_params, carry, env_step_seed, act_seed)
         return outs
 
+    def _rollout_complete(
+        actor_params: Any,
+        reset_key: jax.Array,
+        env_step_seed: jax.Array,
+        act_seed: jax.Array,
+        max_steps: int | None = None,
+    ):
+        cap = max(int(eval_steps) * 4, 256) if max_steps is None else max(1, int(max_steps))
+        carry = _init_sp(reset_key)
+        chunks: list[tuple[np.ndarray, ...]] = []
+        completed = np.zeros((n_eval_envs,), dtype=bool)
+        steps_run = 0
+        k_env_cur, k_act_cur = env_step_seed, act_seed
+        while steps_run < cap and not np.all(completed):
+            if steps_run == 0:
+                ke_use, ka_use = env_step_seed, act_seed
+            else:
+                k_env_cur, ke_use = jax.random.split(k_env_cur)
+                k_act_cur, ka_use = jax.random.split(k_act_cur)
+            carry, outs = _chunk_sp(actor_params, carry, ke_use, ka_use)
+            valid_t = min(int(eval_steps), cap - steps_run)
+            outs_np = tuple(np.asarray(x)[:valid_t] for x in outs)
+            chunks.append(outs_np)
+            completed |= np.any(outs_np[1], axis=0)
+            steps_run += valid_t
+        return tuple(np.concatenate([c[i] for c in chunks], axis=0) for i in range(len(chunks[0])))
+
+    _rollout.rollout_complete = _rollout_complete  # type: ignore[attr-defined]
     return _rollout
 
 
@@ -222,33 +289,136 @@ def summarize_hanabi_rollout(
                 elif 15 <= a < 20:
                     n_hint_r += 1
 
-    comp_frac = float(np.mean(completed))
+    comp_meta = summarize_episode_completion(ep_lens, completed, prefix="")
+    comp_frac = comp_meta["complete_frac"]
     if require_complete_episodes and not np.all(completed):
         raise ValueError(
-            f"Incomplete Hanabi episodes ({comp_frac:.3f} completed); increase eval_steps > {t_steps}"
+            f"Incomplete Hanabi episodes ({comp_meta['n_completed']}/{n_envs}, frac={comp_frac:.3f}); "
+            f"increase eval_steps/max_steps > {t_steps}"
         )
 
-    score_mean, score_se = _mean_and_se(ep_scores)
-    disc_mean, disc_se = _mean_and_se(ep_disc)
-    perfect_rate = float(np.nanmean(ep_scores >= 24.99)) if np.any(completed) else float("nan")
-    life_exh_rate = float(np.nanmean(ep_bombed)) if np.any(completed) else float("nan")
-    denom = float(max(n_active_total, 1))
+    subset_score_mean, subset_score_se = _mean_and_se(ep_scores)
+    subset_disc_mean, subset_disc_se = _mean_and_se(ep_disc)
+    subset_perfect = float(np.nanmean(ep_scores >= 24.99)) if np.any(completed) else float("nan")
+    subset_bombed = float(np.nanmean(ep_bombed)) if np.any(completed) else float("nan")
+
+    if np.all(completed) and n_envs > 0:
+        score_mean, score_se = subset_score_mean, subset_score_se
+        disc_mean, disc_se = subset_disc_mean, subset_disc_se
+        perfect_rate, life_exh_rate = subset_perfect, subset_bombed
+    else:
+        score_mean = score_se = disc_mean = disc_se = perfect_rate = life_exh_rate = float("nan")
+
+    denom = float(max(n_active_total, 1)) if np.all(completed) else float("nan")
 
     return {
         "n_eval_envs": float(n_envs),
+        "n_completed": float(comp_meta["n_completed"]),
+        "n_truncated": float(comp_meta["n_truncated"]),
         "complete_ep_frac": comp_frac,
+        "truncated": bool(not np.all(completed)),
         "mean_score": score_mean,
         "score_se": score_se,
         "disc_return": disc_mean,
         "disc_se": disc_se,
-        "mean_ep_len": float(np.nanmean(ep_lens)) if np.any(completed) else float("nan"),
+        "completed_subset_mean_score": subset_score_mean,
+        "mean_ep_len": float(comp_meta["ep_len_mean"]),
+        "ep_len_min": float(comp_meta["ep_len_min"]),
+        "ep_len_median": float(comp_meta["ep_len_median"]),
+        "ep_len_p95": float(comp_meta["ep_len_p95"]),
+        "ep_len_max": float(comp_meta["ep_len_max"]),
         "perfect_game_rate": perfect_rate,
         "life_exhaustion_rate": life_exh_rate,
-        "discard_freq": float(n_discard / denom),
-        "play_freq": float(n_play / denom),
-        "hint_color_freq": float(n_hint_c / denom),
-        "hint_rank_freq": float(n_hint_r / denom),
-        "hint_freq": float((n_hint_c + n_hint_r) / denom),
+        "discard_freq": float(n_discard / denom) if np.isfinite(denom) else float("nan"),
+        "play_freq": float(n_play / denom) if np.isfinite(denom) else float("nan"),
+        "hint_color_freq": float(n_hint_c / denom) if np.isfinite(denom) else float("nan"),
+        "hint_rank_freq": float(n_hint_r / denom) if np.isfinite(denom) else float("nan"),
+        "hint_freq": float((n_hint_c + n_hint_r) / denom) if np.isfinite(denom) else float("nan"),
+    }
+
+
+def summarize_hanabi_selfplay_rollout(
+    outs: tuple[Any, ...],
+    *,
+    gamma: float = 0.99,
+    require_complete_episodes: bool = True,
+) -> dict[str, float]:
+    """Summarize N-player Hanabi selfplay rollout enforcing 1 complete episode per env."""
+    rew_te, done_te, bombed_te, d_te, p_te, hc_te, hr_te = [np.asarray(x) for x in outs]
+    t_steps, n_envs = rew_te.shape
+    ep_scores = np.full((n_envs,), np.nan, dtype=np.float64)
+    ep_disc = np.full((n_envs,), np.nan, dtype=np.float64)
+    ep_lens = np.full((n_envs,), np.nan, dtype=np.float64)
+    ep_bombed = np.full((n_envs,), np.nan, dtype=np.float64)
+    completed = np.zeros((n_envs,), dtype=bool)
+    n_disc = n_play = n_hc = n_hr = n_steps_ep = 0
+
+    for e in range(n_envs):
+        d_idx = np.flatnonzero(done_te[:, e])
+        if d_idx.size == 0:
+            continue
+        end_t = int(d_idx[0])
+        completed[e] = True
+        r_slice = rew_te[: end_t + 1, e]
+        ep_scores[e] = float(np.sum(r_slice))
+        ep_disc[e] = float(np.sum(r_slice * np.power(gamma, np.arange(end_t + 1, dtype=np.float64))))
+        ep_lens[e] = float(end_t + 1)
+        ep_bombed[e] = float(bool(bombed_te[end_t, e]))
+        s_end = end_t + 1
+        n_disc += int(np.sum(d_te[:s_end, e]))
+        n_play += int(np.sum(p_te[:s_end, e]))
+        n_hc += int(np.sum(hc_te[:s_end, e]))
+        n_hr += int(np.sum(hr_te[:s_end, e]))
+        n_steps_ep += int(np.sum(d_te[:s_end, e] | p_te[:s_end, e] | hc_te[:s_end, e] | hr_te[:s_end, e]))
+
+    comp_meta = summarize_episode_completion(ep_lens, completed, prefix="")
+    comp_frac = comp_meta["complete_frac"]
+    if require_complete_episodes and not np.all(completed):
+        raise ValueError(
+            f"Incomplete N-player Hanabi episodes ({comp_meta['n_completed']}/{n_envs}, "
+            f"frac={comp_frac:.3f}); increase eval_steps/max_steps > {t_steps}"
+        )
+
+    subset_score_mean, subset_score_se = _mean_and_se(ep_scores)
+    subset_disc_mean, subset_disc_se = _mean_and_se(ep_disc)
+    if np.all(completed) and n_envs > 0:
+        score_mean, score_se = subset_score_mean, subset_score_se
+        disc_mean, disc_se = subset_disc_mean, subset_disc_se
+        perfect_rate = float(np.mean(ep_scores >= 24.99))
+        life_exh_rate = float(np.mean(ep_bombed))
+        denom = float(max(n_steps_ep, 1))
+        d_freq = float(n_disc / denom)
+        p_freq = float(n_play / denom)
+        hc_freq = float(n_hc / denom)
+        hr_freq = float(n_hr / denom)
+        h_freq = float((n_hc + n_hr) / denom)
+    else:
+        score_mean = score_se = disc_mean = disc_se = perfect_rate = life_exh_rate = float("nan")
+        d_freq = p_freq = hc_freq = hr_freq = h_freq = float("nan")
+
+    return {
+        "n_eval_envs": float(n_envs),
+        "n_completed": float(comp_meta["n_completed"]),
+        "n_truncated": float(comp_meta["n_truncated"]),
+        "complete_ep_frac": comp_frac,
+        "truncated": bool(not np.all(completed)),
+        "mean_score": score_mean,
+        "score_se": score_se,
+        "disc_return": disc_mean,
+        "disc_se": disc_se,
+        "completed_subset_mean_score": subset_score_mean,
+        "mean_ep_len": float(comp_meta["ep_len_mean"]),
+        "ep_len_min": float(comp_meta["ep_len_min"]),
+        "ep_len_median": float(comp_meta["ep_len_median"]),
+        "ep_len_p95": float(comp_meta["ep_len_p95"]),
+        "ep_len_max": float(comp_meta["ep_len_max"]),
+        "perfect_game_rate": perfect_rate,
+        "life_exhaustion_rate": life_exh_rate,
+        "discard_freq": d_freq,
+        "play_freq": p_freq,
+        "hint_color_freq": hc_freq,
+        "hint_rank_freq": hr_freq,
+        "hint_freq": h_freq,
     }
 
 
@@ -265,27 +435,28 @@ def evaluate_hanabi_mixed_checkpoints(
     """Evaluate J00, J0k, Jk0, Jkk on paired deck seeds and compute compatibility contrast."""
     k_reset, k_env, k_act, _ = split_eval_keys(eval_seed, independent_action_streams=False)
 
+    call_fn = getattr(pair_eval_fn, "rollout_complete", pair_eval_fn)
     m00 = (
         cached_j00
         if cached_j00 is not None
         else summarize_hanabi_rollout(
-            pair_eval_fn(old_params, old_params, k_reset, k_env, k_act),
+            call_fn(old_params, old_params, k_reset, k_env, k_act),
             gamma=gamma,
             require_complete_episodes=require_complete_episodes,
         )
     )
     m0k = summarize_hanabi_rollout(
-        pair_eval_fn(old_params, cand_params, k_reset, k_env, k_act),
+        call_fn(old_params, cand_params, k_reset, k_env, k_act),
         gamma=gamma,
         require_complete_episodes=require_complete_episodes,
     )
     mk0 = summarize_hanabi_rollout(
-        pair_eval_fn(cand_params, old_params, k_reset, k_env, k_act),
+        call_fn(cand_params, old_params, k_reset, k_env, k_act),
         gamma=gamma,
         require_complete_episodes=require_complete_episodes,
     )
     mkk = summarize_hanabi_rollout(
-        pair_eval_fn(cand_params, cand_params, k_reset, k_env, k_act),
+        call_fn(cand_params, cand_params, k_reset, k_env, k_act),
         gamma=gamma,
         require_complete_episodes=require_complete_episodes,
     )
@@ -326,13 +497,14 @@ def evaluate_hanabi_crossplay(
 ) -> dict[str, float]:
     """Evaluate symmetric cross-play `(A, B)` and `(B, A)` between two independent actors."""
     k_reset, k_env, k_act, _ = split_eval_keys(eval_seed, independent_action_streams=False)
+    call_fn = getattr(pair_eval_fn, "rollout_complete", pair_eval_fn)
     mab = summarize_hanabi_rollout(
-        pair_eval_fn(params_a, params_b, k_reset, k_env, k_act),
+        call_fn(params_a, params_b, k_reset, k_env, k_act),
         gamma=gamma,
         require_complete_episodes=require_complete_episodes,
     )
     mba = summarize_hanabi_rollout(
-        pair_eval_fn(params_b, params_a, k_reset, k_env, k_act),
+        call_fn(params_b, params_a, k_reset, k_env, k_act),
         gamma=gamma,
         require_complete_episodes=require_complete_episodes,
     )

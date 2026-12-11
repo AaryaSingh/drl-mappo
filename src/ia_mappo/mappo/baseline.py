@@ -836,76 +836,84 @@ def _build_mappo_components(
                 est_opt = jnp.zeros_like(ho_gains)
                 scores = ho_gains
             else:
-                # oc_mappo: matrix-free cluster gradient trace on GPU via vmap(grad) (heuristic multi-epoch)
-                n_ev = int(cfg["NUM_ENVS"])
-                n_ag = int(env.num_agents)
-                t_steps = int(cfg["NUM_STEPS"])
-                obs_e = jnp.swapaxes(traj_batch.obs.reshape((t_steps, n_ag, n_ev, -1)), 0, 2).swapaxes(1, 2)
-                done_e = jnp.swapaxes(traj_batch.done.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
-                act_e = jnp.swapaxes(traj_batch.action.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
-                logp_e = jnp.swapaxes(traj_batch.log_prob.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
-                av_e = jnp.swapaxes(traj_batch.avail_actions.reshape((t_steps, n_ag, n_ev, -1)), 0, 2).swapaxes(1, 2)
-                af_e = jnp.swapaxes(traj_batch.active.astype(jnp.float32).reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
-                adv_e = jnp.swapaxes(tr_adv_norm.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
-                ih_e = jnp.swapaxes(initial_hstates[0].reshape((n_ag, n_ev, -1)), 0, 1)
-
-                def _env_grad_tree(o_tna, d_tna, a_tna, lp_tna, av_tna, af_tna, adv_tna, h0_na):
-                    def _surr(params):
-                        ac_in = (o_tna, d_tna, av_tna) if use_avail else (o_tna, d_tna)
-                        _, pi = actor_network.apply(params, h0_na, ac_in)
-                        ratio = jnp.exp(pi.log_prob(a_tna) - lp_tna)
-                        if cfg.get("MASK_INACTIVE_ACTOR_LOSS", False):
-                            return jnp.sum(((ratio - 1.0) * adv_tna) * af_tna) / jnp.maximum(jnp.sum(af_tna), 1.0)
-                        return jnp.mean((ratio - 1.0) * adv_tna)
-
-                    return jax.grad(_surr)(old_actor_params)
-
-                cluster_grad_trees = jax.vmap(_env_grad_tree)(obs_e, done_e, act_e, logp_e, av_e, af_e, adv_e, ih_e)
-
-                p_diag_tree = None
-                if str(cfg.get("OC_ESTIMATOR", "sgd_trace_heuristic")) == "adam_precond_heuristic":
-                    adam_node = None
-
-                    def _find_adam(node):
-                        nonlocal adam_node
-                        if adam_node is not None:
-                            return
-                        if hasattr(node, "nu") and hasattr(node, "count"):
-                            adam_node = node
-                            return
-                        if isinstance(node, (tuple, list)):
-                            for it in node:
-                                _find_adam(it)
-
-                    _find_adam(old_actor_opt_state)
-                    if adam_node is not None:
-                        c_safe = jnp.maximum(adam_node.count.astype(jnp.float32), 1.0)
-                        has_m = (adam_node.count > 0).astype(jnp.float32)
-
-                        def _leaf_p(nu_l):
-                            v_hat = jnp.maximum(nu_l / (1.0 - jnp.power(0.999, c_safe)), 0.0)
-                            p_adam = 1.0 / (jnp.sqrt(v_hat) + 1e-5)
-                            return has_m * p_adam + (1.0 - has_m) * jnp.ones_like(nu_l)
-
-                        p_diag_tree = jax.tree.map(_leaf_p, adam_node.nu)
-
-                def _leaf_var_sum(g_ed, p_l=None):
-                    centered = g_ed - jnp.mean(g_ed, axis=0, keepdims=True)
-                    sq = centered * centered
-                    if p_l is not None:
-                        sq = sq * p_l[None]
-                    return jnp.sum(sq) / float(max(n_ev - 1, 1))
-
-                if p_diag_tree is not None:
-                    leaf_traces = jax.tree.leaves(jax.tree.map(_leaf_var_sum, cluster_grad_trees, p_diag_tree))
-                else:
-                    leaf_traces = jax.tree.leaves(jax.tree.map(lambda g: _leaf_var_sum(g), cluster_grad_trees))
-                grad_trace = jnp.sum(jnp.stack(leaf_traces))
-                eta_curr = linear_schedule(old_actor_step) if cfg.get("ANNEAL_LR", True) else jnp.asarray(cfg["LR"], dtype=jnp.float32)
+                oc_est = str(cfg.get("OC_ESTIMATOR", "sgd_trace_heuristic"))
                 ep_grid = jnp.arange(cfg["UPDATE_EPOCHS"] + 1, dtype=jnp.float32)
-                est_opt = float(cfg.get("OC_COEF", 1.0)) * ep_grid * eta_curr * grad_trace / float(n_ev)
-                est_opt = est_opt.at[0].set(0.0)
-                scores = train_gains - est_opt
+                if oc_est == "constant_per_epoch":
+                    const_pen = float(cfg.get("OC_CONST_PENALTY", 0.004))
+                    est_opt = float(cfg.get("OC_COEF", 1.0)) * ep_grid * jnp.asarray(const_pen, dtype=jnp.float32)
+                    est_opt = est_opt.at[0].set(0.0)
+                    grad_trace = jnp.asarray(0.0, dtype=jnp.float32)
+                    scores = train_gains - est_opt
+                else:
+                    # oc_mappo: matrix-free cluster gradient trace on GPU via vmap(grad) (heuristic multi-epoch)
+                    n_ev = int(cfg["NUM_ENVS"])
+                    n_ag = int(env.num_agents)
+                    t_steps = int(cfg["NUM_STEPS"])
+                    obs_e = jnp.swapaxes(traj_batch.obs.reshape((t_steps, n_ag, n_ev, -1)), 0, 2).swapaxes(1, 2)
+                    done_e = jnp.swapaxes(traj_batch.done.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                    act_e = jnp.swapaxes(traj_batch.action.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                    logp_e = jnp.swapaxes(traj_batch.log_prob.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                    av_e = jnp.swapaxes(traj_batch.avail_actions.reshape((t_steps, n_ag, n_ev, -1)), 0, 2).swapaxes(1, 2)
+                    af_e = jnp.swapaxes(traj_batch.active.astype(jnp.float32).reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                    adv_e = jnp.swapaxes(tr_adv_norm.reshape((t_steps, n_ag, n_ev)), 0, 2).swapaxes(1, 2)
+                    ih_e = jnp.swapaxes(initial_hstates[0].reshape((n_ag, n_ev, -1)), 0, 1)
+
+                    def _env_grad_tree(o_tna, d_tna, a_tna, lp_tna, av_tna, af_tna, adv_tna, h0_na):
+                        def _surr(params):
+                            ac_in = (o_tna, d_tna, av_tna) if use_avail else (o_tna, d_tna)
+                            _, pi = actor_network.apply(params, h0_na, ac_in)
+                            ratio = jnp.exp(pi.log_prob(a_tna) - lp_tna)
+                            if cfg.get("MASK_INACTIVE_ACTOR_LOSS", False):
+                                return jnp.sum(((ratio - 1.0) * adv_tna) * af_tna) / jnp.maximum(jnp.sum(af_tna), 1.0)
+                            return jnp.mean((ratio - 1.0) * adv_tna)
+
+                        return jax.grad(_surr)(old_actor_params)
+
+                    cluster_grad_trees = jax.vmap(_env_grad_tree)(obs_e, done_e, act_e, logp_e, av_e, af_e, adv_e, ih_e)
+
+                    p_diag_tree = None
+                    if oc_est == "adam_precond_heuristic":
+                        adam_node = None
+
+                        def _find_adam(node):
+                            nonlocal adam_node
+                            if adam_node is not None:
+                                return
+                            if hasattr(node, "nu") and hasattr(node, "count"):
+                                adam_node = node
+                                return
+                            if isinstance(node, (tuple, list)):
+                                for it in node:
+                                    _find_adam(it)
+
+                        _find_adam(old_actor_opt_state)
+                        if adam_node is not None:
+                            c_safe = jnp.maximum(adam_node.count.astype(jnp.float32), 1.0)
+                            has_m = (adam_node.count > 0).astype(jnp.float32)
+
+                            def _leaf_p(nu_l):
+                                v_hat = jnp.maximum(nu_l / (1.0 - jnp.power(0.999, c_safe)), 0.0)
+                                p_adam = 1.0 / (jnp.sqrt(v_hat) + 1e-5)
+                                return has_m * p_adam + (1.0 - has_m) * jnp.ones_like(nu_l)
+
+                            p_diag_tree = jax.tree.map(_leaf_p, adam_node.nu)
+
+                    def _leaf_var_sum(g_ed, p_l=None):
+                        centered = g_ed - jnp.mean(g_ed, axis=0, keepdims=True)
+                        sq = centered * centered
+                        if p_l is not None:
+                            sq = sq * p_l[None]
+                        return jnp.sum(sq) / float(max(n_ev - 1, 1))
+
+                    if p_diag_tree is not None:
+                        leaf_traces = jax.tree.leaves(jax.tree.map(_leaf_var_sum, cluster_grad_trees, p_diag_tree))
+                    else:
+                        leaf_traces = jax.tree.leaves(jax.tree.map(lambda g: _leaf_var_sum(g), cluster_grad_trees))
+                    grad_trace = jnp.sum(jnp.stack(leaf_traces))
+                    eta_curr = linear_schedule(old_actor_step) if cfg.get("ANNEAL_LR", True) else jnp.asarray(cfg["LR"], dtype=jnp.float32)
+                    est_opt = float(cfg.get("OC_COEF", 1.0)) * ep_grid * eta_curr * grad_trace / float(n_ev)
+                    est_opt = est_opt.at[0].set(0.0)
+                    scores = train_gains - est_opt
 
             admissible = (train_kls <= float(cfg.get("KL_LIMIT", 0.05))) | (
                 jnp.arange(cfg["UPDATE_EPOCHS"] + 1) == 0

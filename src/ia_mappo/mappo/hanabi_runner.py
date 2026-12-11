@@ -39,7 +39,9 @@ from .hanabi_eval import (
     make_hanabi_pair_evaluator,
     make_hanabi_selfplay_evaluator,
     summarize_hanabi_rollout,
+    summarize_hanabi_selfplay_rollout,
 )
+from .stats import holm_bonferroni_adjust, paired_seed_comparison, summarize_seed_values
 from .neural_grad_cov import compute_neural_gradient_diagnostics
 
 
@@ -277,12 +279,13 @@ def run_hanabi_oc_experiment(
                 kr1, ke1, ka1, _ = split_eval_keys(eval_seed_base)
                 kr2, ke2, ka2, _ = split_eval_keys(eval_seed_c2)
                 if pair_fn is not None:
+                    j00_fn = getattr(pair_fn, "rollout_complete", pair_fn)
                     j00_c1 = summarize_hanabi_rollout(
-                        pair_fn(old_p, old_p, kr1, ke1, ka1),
+                        j00_fn(old_p, old_p, kr1, ke1, ka1),
                         gamma=float(cfg_ctx["GAMMA"]), require_complete_episodes=req_comp,
                     )
                     j00_c2 = summarize_hanabi_rollout(
-                        pair_fn(old_p, old_p, kr2, ke2, ka2),
+                        j00_fn(old_p, old_p, kr2, ke2, ka2),
                         gamma=float(cfg_ctx["GAMMA"]), require_complete_episodes=req_comp,
                     )
                 else:
@@ -341,8 +344,9 @@ def run_hanabi_oc_experiment(
                             pair_fn, old_p, cand_p, eval_seed_base,
                             gamma=float(cfg_ctx["GAMMA"]), require_complete_episodes=req_comp, cached_j00=j00_c1,
                         )
+                        jkk_fn = getattr(pair_fn, "rollout_complete", pair_fn)
                         jkk_c2 = summarize_hanabi_rollout(
-                            pair_fn(cand_p, cand_p, kr2, ke2, ka2),
+                            jkk_fn(cand_p, cand_p, kr2, ke2, ka2),
                             gamma=float(cfg_ctx["GAMMA"]), require_complete_episodes=req_comp,
                         )
                         sp_gain_c2 = float(jkk_c2["mean_score"] - j00_c2["mean_score"])
@@ -385,12 +389,13 @@ def run_hanabi_oc_experiment(
                 initial_carry=init_carry, on_checkpoint_save=_on_ckpt if ckpt_every > 0 else None,
             )
 
-            # Final independent complete-episode evaluation
+            # Final independent complete-episode evaluation (paired by pairing_group & training seed)
             t_fin_ev0 = time.perf_counter()
             fin_env = res["env"]
             fin_anet = res["actor_network"]
             fin_p = res["actor_params"]
-            _, fin_eval_seed = derive_stream_seeds(base_seed + 420_000, run_idx, s_val, n_up)
+            pair_group = int(run_cfg.get("pairing_group", 0))
+            _, fin_eval_seed = derive_stream_seeds(base_seed + 420_000, pair_group, s_val, n_up)
             krf, kef, kaf, _ = split_eval_keys(fin_eval_seed)
             if fin_env.num_agents == 2:
                 fin_fn = make_hanabi_pair_evaluator(
@@ -399,7 +404,7 @@ def run_hanabi_oc_experiment(
                     n_eval_envs=final_eval_envs, eval_steps=eval_steps, deterministic=eval_deterministic,
                 )
                 fin_stats = summarize_hanabi_rollout(
-                    fin_fn(fin_p, fin_p, krf, kef, kaf),
+                    fin_fn.rollout_complete(fin_p, fin_p, krf, kef, kaf),
                     gamma=float(cfg_eff["GAMMA"]), require_complete_episodes=req_comp,
                 )
             else:
@@ -407,25 +412,10 @@ def run_hanabi_oc_experiment(
                     fin_env, fin_anet, int(cfg_eff["GRU_HIDDEN_DIM"]),
                     n_eval_envs=final_eval_envs, eval_steps=eval_steps, deterministic=eval_deterministic,
                 )
-                rew_te, done_te, bombed_te, d_te, p_te, hc_te, hr_te = [np.asarray(x) for x in fin_sp(fin_p, krf, kef, kaf)]
-                scores_e = []
-                bombed_e = []
-                for e_idx in range(final_eval_envs):
-                    di = np.flatnonzero(done_te[:, e_idx])
-                    if di.size > 0:
-                        et = int(di[0])
-                        scores_e.append(float(np.sum(rew_te[: et + 1, e_idx])))
-                        bombed_e.append(float(bool(bombed_te[et, e_idx])))
-                sc_arr = np.asarray(scores_e, dtype=np.float64)
-                fin_stats = {
-                    "mean_score": float(np.mean(sc_arr)) if sc_arr.size else float("nan"),
-                    "score_se": float(np.std(sc_arr, ddof=1) / math.sqrt(sc_arr.size)) if sc_arr.size >= 2 else 0.0,
-                    "perfect_game_rate": float(np.mean(sc_arr >= 24.99)) if sc_arr.size else float("nan"),
-                    "life_exhaustion_rate": float(np.mean(bombed_e)) if bombed_e else float("nan"),
-                    "discard_freq": float(np.mean(d_te)),
-                    "play_freq": float(np.mean(p_te)),
-                    "hint_freq": float(np.mean(hc_te | hr_te)),
-                }
+                fin_stats = summarize_hanabi_selfplay_rollout(
+                    fin_sp.rollout_complete(fin_p, krf, kef, kaf),
+                    gamma=float(cfg_eff["GAMMA"]), require_complete_episodes=req_comp,
+                )
             final_eval_wall_s = float(time.perf_counter() - t_fin_ev0)
 
             for idx_h, h in enumerate(res["history"]):
@@ -445,6 +435,15 @@ def run_hanabi_oc_experiment(
             diag_wall_s = float(eval_cache["diag_wall_s"])
             train_only_wall_s = max(float(res["train_wall_s"]) - diag_wall_s, 1e-6)
             total_env_steps = int(n_up * cfg_eff["ENV_STEPS_PER_UPDATE"])
+            val_env_steps = int(n_up * cfg_eff.get("VAL_ENVS", 0) * cfg_eff["NUM_STEPS"])
+            train_env_steps = int(total_env_steps - val_env_steps)
+            exec_actor_ep = float(cfg_eff["UPDATE_EPOCHS"])
+            acc_actor_ep = (
+                float(np.mean([float(h.get("selected_epoch", exec_actor_ep)) for h in res["history"]]))
+                if res["history"]
+                else exec_actor_ep
+            )
+            exec_critic_ep = float(cfg_eff.get("CRITIC_EPOCHS", cfg_eff["UPDATE_EPOCHS"]))
             trained_actors[s_val] = (fin_env, fin_anet, fin_p, cfg_eff)
 
             run_summaries.append({
@@ -459,6 +458,11 @@ def run_hanabi_oc_experiment(
                 "actor_param_count": count_params(fin_p),
                 "num_updates": n_up,
                 "total_env_steps": total_env_steps,
+                "train_env_steps": train_env_steps,
+                "val_env_steps": val_env_steps,
+                "executed_actor_epochs_per_update": exec_actor_ep,
+                "accepted_actor_epochs_per_update": acc_actor_ep,
+                "executed_critic_epochs_per_update": exec_critic_ep,
                 "compile_wall_s": float(res["compile_wall_s"]),
                 "train_wall_s": train_only_wall_s,
                 "diag_overhead_s": diag_wall_s,
@@ -470,6 +474,12 @@ def run_hanabi_oc_experiment(
                 "final_train_return": float(res["history"][-1]["mean_returned_episode_return"]) if res["history"] else float("nan"),
                 "final_eval_score": float(fin_stats["mean_score"]),
                 "final_eval_se": float(fin_stats["score_se"]),
+                "final_complete_ep_frac": float(fin_stats["complete_ep_frac"]),
+                "final_n_completed": int(fin_stats["n_completed"]),
+                "final_n_truncated": int(fin_stats["n_truncated"]),
+                "final_mean_ep_len": float(fin_stats["mean_ep_len"]),
+                "final_ep_len_median": float(fin_stats["ep_len_median"]),
+                "final_ep_len_max": float(fin_stats["ep_len_max"]),
                 "final_perfect_rate": float(fin_stats["perfect_game_rate"]),
                 "final_life_exhaustion_rate": float(fin_stats["life_exhaustion_rate"]),
                 "final_hint_freq": float(fin_stats["hint_freq"]),
@@ -523,19 +533,13 @@ def run_hanabi_oc_experiment(
 
 
 def _ci95_mean(vals: np.ndarray) -> tuple[float, float, float]:
-    arr = np.asarray(vals, dtype=np.float64)
-    arr = arr[np.isfinite(arr)]
-    if arr.size == 0:
-        return float("nan"), float("nan"), float("nan")
-    m = float(np.mean(arr))
-    if arr.size < 2:
-        return m, m, m
-    se = float(np.std(arr, ddof=1) / math.sqrt(float(arr.size)))
-    return m, m - 1.96 * se, m + 1.96 * se
+    """Student's t 95% confidence interval for small-sample seed means."""
+    s = summarize_seed_values(vals)
+    return float(s["mean"]), float(s["t_ci_low"]), float(s["t_ci_high"])
 
 
 def aggregate_hanabi_results(input_dir: Path, output_dir: Path | None = None) -> dict[str, Any]:
-    """Aggregate single- or multi-seed Hanabi runs, curves, AUCs, thresholds, and CIs."""
+    """Aggregate single- or multi-seed Hanabi runs with Student's t CIs and paired Holm contrasts."""
     out_dir = output_dir or input_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -559,16 +563,19 @@ def aggregate_hanabi_results(input_dir: Path, output_dir: Path | None = None) ->
         by_run[str(rs["run_id"])].append(rs)
 
     agg_rows: list[dict[str, Any]] = []
+    scores_by_run_seed: dict[str, dict[int, float]] = {}
     for run_id, rlist in by_run.items():
-        r0 = rlist[0]
-        scores = np.array([float(r["final_eval_score"]) for r in rlist])
-        trains = np.array([float(r["final_train_return"]) for r in rlist])
+        rlist_sorted = sorted(rlist, key=lambda x: int(x["seed"]))
+        r0 = rlist_sorted[0]
+        scores = np.array([float(r["final_eval_score"]) for r in rlist_sorted])
+        scores_by_run_seed[run_id] = {int(r["seed"]): float(r["final_eval_score"]) for r in rlist_sorted}
+        trains = np.array([float(r["final_train_return"]) for r in rlist_sorted])
         aucs_steps = []
         aucs_wall = []
         steps_to_5 = []
         steps_to_15 = []
         mean_sel_ep = []
-        for r in rlist:
+        for r in rlist_sorted:
             pts = sorted(curves_by_rs.get((run_id, int(r["seed"])), []), key=lambda x: x["env_steps"])
             if len(pts) >= 2:
                 xs = np.array([pt["env_steps"] for pt in pts])
@@ -582,50 +589,142 @@ def aggregate_hanabi_results(input_dir: Path, output_dir: Path | None = None) ->
                 steps_to_5.append(float(xs[idx5[0]]) if idx5.size else float("nan"))
                 steps_to_15.append(float(xs[idx15[0]]) if idx15.size else float("nan"))
 
-        sc_m, sc_lo, sc_hi = _ci95_mean(scores)
-        tr_m, _, _ = _ci95_mean(trains)
-        auc_m, auc_lo, auc_hi = _ci95_mean(np.array(aucs_steps))
+        sc_stat = summarize_seed_values(scores)
+        tr_stat = summarize_seed_values(trains)
+        auc_stat = summarize_seed_values(np.array(aucs_steps))
+        exec_eps = np.array([float(r.get("executed_actor_epochs_per_update", np.nan)) for r in rlist_sorted], dtype=np.float64)
+        mean_exec_ep = float(np.nanmean(exec_eps)) if np.any(np.isfinite(exec_eps)) else float("nan")
         agg_rows.append({
             "run_id": run_id,
-            "n_seeds": len(rlist),
+            "n_seeds": len(rlist_sorted),
+            "seeds": [int(r["seed"]) for r in rlist_sorted],
+            "seed_scores": sc_stat["seed_values"],
             "optimizer_mode": str(r0["optimizer_mode"]),
             "critic_type": str(r0["critic_type"]),
             "width": int(r0["width"]),
             "num_agents": int(r0["num_agents"]),
             "total_env_steps": int(r0["total_env_steps"]),
-            "final_eval_score_mean": sc_m,
-            "final_eval_score_ci95": [sc_lo, sc_hi],
-            "final_train_return_mean": tr_m,
-            "auc_env_steps_mean": auc_m,
-            "auc_env_steps_ci95": [auc_lo, auc_hi],
+            "final_eval_score_mean": sc_stat["mean"],
+            "final_eval_score_std": sc_stat["std"],
+            "final_eval_score_ci95": [sc_stat["t_ci_low"], sc_stat["t_ci_high"]],
+            "final_train_return_mean": tr_stat["mean"],
+            "auc_env_steps_mean": auc_stat["mean"],
+            "auc_env_steps_std": auc_stat["std"],
+            "auc_env_steps_ci95": [auc_stat["t_ci_low"], auc_stat["t_ci_high"]],
             "auc_wall_s_mean": float(np.nanmean(aucs_wall)) if aucs_wall else float("nan"),
             "steps_to_5": float(np.nanmean(steps_to_5)) if np.any(np.isfinite(steps_to_5)) else float("nan"),
             "steps_to_15": float(np.nanmean(steps_to_15)) if np.any(np.isfinite(steps_to_15)) else float("nan"),
+            "mean_executed_actor_epochs": mean_exec_ep,
             "mean_selected_epoch": float(np.nanmean(mean_sel_ep)) if mean_sel_ep else float("nan"),
-            "mean_compile_wall_s": float(np.nanmean([float(r["compile_wall_s"]) for r in rlist])),
-            "mean_train_steps_per_sec": float(np.nanmean([float(r["train_steps_per_sec"]) for r in rlist])),
-            "mean_diag_overhead_s": float(np.nanmean([float(r["diag_overhead_s"]) for r in rlist])),
+            "mean_compile_wall_s": float(np.nanmean([float(r["compile_wall_s"]) for r in rlist_sorted])),
+            "mean_train_steps_per_sec": float(np.nanmean([float(r["train_steps_per_sec"]) for r in rlist_sorted])),
+            "mean_diag_overhead_s": float(np.nanmean([float(r["diag_overhead_s"]) for r in rlist_sorted])),
         })
 
+    paired_contrasts: list[dict[str, Any]] = []
+    run_ids = list(by_run.keys())
+    if len(run_ids) >= 2:
+        ref_id = next((rid for rid in run_ids if "std" in rid or "standard" in rid or "jaxmarl_mappo" in rid), run_ids[0])
+        for rid in run_ids:
+            if rid == ref_id:
+                continue
+            common_s = sorted(set(scores_by_run_seed[rid]) & set(scores_by_run_seed[ref_id]))
+            if len(common_s) >= 2:
+                comp = paired_seed_comparison(
+                    [scores_by_run_seed[rid][s] for s in common_s],
+                    [scores_by_run_seed[ref_id][s] for s in common_s],
+                    seed=0,
+                )
+                paired_contrasts.append({"treatment": rid, "control": ref_id, **comp})
+        adj = holm_bonferroni_adjust([c["p_value"] for c in paired_contrasts])
+        for c, ap in zip(paired_contrasts, adj):
+            c["p_holm"] = ap
+
     (out_dir / "hanabi_aggregated.json").write_text(json.dumps(agg_rows, indent=2) + "\n")
+    (out_dir / "hanabi_paired_contrasts.json").write_text(json.dumps(paired_contrasts, indent=2) + "\n")
+
+    # Optimism calibration & intervention audit (Section 6) from checkpoints & learning curves
+    calib_rows: list[dict[str, Any]] = []
+    ckpt_by_run: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for p in sorted(input_dir.glob("hanabi_checkpoints*.csv")):
+        with p.open() as f:
+            for r in csv.DictReader(f):
+                ckpt_by_run[str(r["run_id"])].append(r)
+    curves_by_run: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for p in sorted(input_dir.glob("hanabi_learning_curves*.csv")):
+        with p.open() as f:
+            for r in csv.DictReader(f):
+                curves_by_run[str(r["run_id"])].append(r)
+
+    for run_id in run_ids:
+        cr_list = [r for r in curves_by_run.get(run_id, [])]
+        ck_list = [r for r in ckpt_by_run.get(run_id, []) if int(r["actor_epoch"]) > 0]
+        if not cr_list and not ck_list:
+            continue
+        max_ep = int(by_run[run_id][0].get("executed_actor_epochs_per_update", 8)) if by_run[run_id] else 8
+        sel_eps = np.array([float(r.get("selected_epoch", max_ep)) for r in cr_list], dtype=np.float64) if cr_list else np.empty((0,))
+        interv_rate = float(np.mean(sel_eps < float(max_ep) - 0.5)) if sel_eps.size else float("nan")
+        skip0_rate = float(np.mean(sel_eps < 0.5)) if sel_eps.size else float("nan")
+
+        # Compare predicted vs measured optimism across nonzero epochs where diagnostics were logged
+        est_arr = np.array([float(r.get("adam_precond_trace", np.nan)) * float(r["lr"]) * float(r["actor_epoch"]) / max(float(r["num_envs"]), 1.0) for r in ck_list], dtype=np.float64) if ck_list else np.empty((0,))
+        meas_arr = np.array([float(r.get("optimism_mc", np.nan)) for r in ck_list], dtype=np.float64) if ck_list else np.empty((0,))
+        valid = np.isfinite(est_arr) & np.isfinite(meas_arr)
+        if np.sum(valid) >= 3:
+            ev, mv = est_arr[valid], meas_arr[valid]
+            bias = float(np.mean(ev - mv))
+            rmse = float(np.sqrt(np.mean((ev - mv) ** 2)))
+            ev_c = ev - np.mean(ev)
+            mv_c = mv - np.mean(mv)
+            denom = float(np.linalg.norm(ev_c) * np.linalg.norm(mv_c))
+            corr = float(np.dot(ev_c, mv_c) / denom) if denom > 1e-18 else float("nan")
+            var_e = float(np.sum(ev_c * ev_c))
+            slope = float(np.dot(ev_c, mv_c) / var_e) if var_e > 1e-18 else float("nan")
+        else:
+            bias = rmse = corr = slope = float("nan")
+
+        acc_gains = [float(r["self_play_gain_c1"]) for r in ck_list if np.isfinite(float(r.get("self_play_gain_c1", np.nan)))]
+        calib_rows.append({
+            "run_id": run_id,
+            "n_updates": int(sel_eps.size),
+            "intervention_rate": interv_rate,
+            "epoch0_skip_rate": skip0_rate,
+            "mean_selected_epoch": float(np.mean(sel_eps)) if sel_eps.size else float("nan"),
+            "adam_pred_vs_mc_bias": bias,
+            "adam_pred_vs_mc_rmse": rmse,
+            "adam_pred_vs_mc_slope": slope,
+            "adam_pred_vs_mc_corr": corr,
+            "mean_cand_sp_gain": float(np.mean(acc_gains)) if acc_gains else float("nan"),
+        })
+    (out_dir / "hanabi_calibration.json").write_text(json.dumps(calib_rows, indent=2) + "\n")
 
     md = [
         "# Hanabi Neural MAPPO vs. OC-MAPPO Report",
         "",
-        "| Run ID | Seeds | Mode | Critic | Width | N | Env Steps | Eval Score [95% CI] | AUC (Env Steps) | Mean Sel Epoch | Train Steps/s | Diag Overhead (s) |",
+        "Primary endpoint: complete-game evaluation score (Student's t 95% CI across independent training seeds).",
+        "",
+        "| Run ID | Seeds | Mode | Critic | Width | N | Env Steps | Eval Score (mean ± std) [95% t-CI] | AUC | Mean Sel Ep | Steps/s | Diag (s) |",
         "|---|---:|---|---|---:|---:|---:|---|---:|---:|---:|---:|",
     ]
     for a in agg_rows:
         lo, hi = a["final_eval_score_ci95"]
+        std_s = f"{a['final_eval_score_std']:.3f}" if np.isfinite(a["final_eval_score_std"]) else "—"
         md.append(
             f"| `{a['run_id']}` | {a['n_seeds']} | `{a['optimizer_mode']}` | `{a['critic_type']}` | "
             f"{a['width']} | {a['num_agents']} | {a['total_env_steps']} | "
-            f"{a['final_eval_score_mean']:.3f} [{lo:.3f}, {hi:.3f}] | "
+            f"{a['final_eval_score_mean']:.3f} ± {std_s} [{lo:.3f}, {hi:.3f}] | "
             f"{a['auc_env_steps_mean']:.3f} | {a['mean_selected_epoch']:.2f} | "
             f"{a['mean_train_steps_per_sec']:.1f} | {a['mean_diag_overhead_s']:.2f} |"
         )
+    if paired_contrasts:
+        md.extend(["", "## Paired Seed Contrasts (Student's t + Holm-adjusted p)", "", "| Treatment − Control | N | Mean Diff | 95% t-CI | p (raw) | p (Holm) |", "|---|---:|---:|---:|---:|---:|"])
+        for c in paired_contrasts:
+            md.append(
+                f"| `{c['treatment']}` − `{c['control']}` | {c['n_paired']} | {c['mean_diff']:+.3f} | "
+                f"[{c['t_ci_low']:+.3f}, {c['t_ci_high']:+.3f}] | {c['p_value']:.4f} | {c['p_holm']:.4f} |"
+            )
     (out_dir / "hanabi_report.md").write_text("\n".join(md) + "\n")
-    return {"aggregated": agg_rows}
+    return {"aggregated": agg_rows, "paired_contrasts": paired_contrasts}
 
 
 def evaluate_saved_checkpoint(
@@ -649,24 +748,98 @@ def evaluate_saved_checkpoint(
     actor_params = carry[0][0][0].params
 
     kr, ke, ka, _ = split_eval_keys(int(spec.get("seed", 0)) + 888_000 + seed)
-    if env.num_agents != 2:
-        raise NotImplementedError("eval-checkpoint currently reports full stats for 2-player Hanabi")
-    pair_fn = make_hanabi_pair_evaluator(
-        env, actor_net, actor_net,
-        int(cfg_eff["GRU_HIDDEN_DIM"]), int(cfg_eff["GRU_HIDDEN_DIM"]),
-        n_eval_envs=eval_envs, eval_steps=eval_steps, deterministic=deterministic,
-    )
-    stats = summarize_hanabi_rollout(
-        pair_fn(actor_params, actor_params, kr, ke, ka),
-        gamma=float(cfg_eff["GAMMA"]), require_complete_episodes=True,
-    )
+    if env.num_agents == 2:
+        pair_fn = make_hanabi_pair_evaluator(
+            env, actor_net, actor_net,
+            int(cfg_eff["GRU_HIDDEN_DIM"]), int(cfg_eff["GRU_HIDDEN_DIM"]),
+            n_eval_envs=eval_envs, eval_steps=eval_steps, deterministic=deterministic,
+        )
+        stats = summarize_hanabi_rollout(
+            pair_fn.rollout_complete(actor_params, actor_params, kr, ke, ka),
+            gamma=float(cfg_eff["GAMMA"]), require_complete_episodes=True,
+        )
+    else:
+        sp_fn = make_hanabi_selfplay_evaluator(
+            env, actor_net, int(cfg_eff["GRU_HIDDEN_DIM"]),
+            n_eval_envs=eval_envs, eval_steps=eval_steps, deterministic=deterministic,
+        )
+        stats = summarize_hanabi_selfplay_rollout(
+            sp_fn.rollout_complete(actor_params, kr, ke, ka),
+            gamma=float(cfg_eff["GAMMA"]), require_complete_episodes=True,
+        )
     print(json.dumps(stats, indent=2))
     return stats
 
 
+def reevaluate_checkpoint_dir(
+    ckpt_dir: Path,
+    config_path: Path,
+    *,
+    eval_envs: int = 512,
+    eval_steps: int = 128,
+    deterministic: bool = False,
+    pair_eval_seed: int = 990_000,
+) -> dict[str, Any]:
+    """Re-evaluate all `ckpt_<run_id>_s<seed>.bin` files on paired complete-episode deals and check weight identity."""
+    spec = json.loads(config_path.read_text())
+    run_map = {str(r["run_id"]): r for r in spec["runs"]}
+    rows: list[dict[str, Any]] = []
+    params_by_seed: dict[int, dict[str, np.ndarray]] = defaultdict(dict)
+
+    for run_id, run_cfg in run_map.items():
+        for s_val in [int(s) for s in run_cfg.get("seeds", [0])]:
+            ckpt_file = ckpt_dir / f"ckpt_{run_id}_s{s_val}.bin"
+            if not ckpt_file.exists():
+                continue
+            train_cfg = _build_train_cfg(run_cfg, s_val)
+            env, cfg_eff, _, actor_net, _, init_state_fn, _, _ = _build_mappo_components(train_cfg)
+            template = (jax.jit(init_state_fn)(jax.random.PRNGKey(s_val)), 0)
+            carry = _load_checkpoint(ckpt_file, template)
+            actor_params = carry[0][0][0].params
+            flat_arr = np.concatenate([np.asarray(x).ravel() for x in jax.tree.leaves(actor_params)])
+            params_by_seed[s_val][run_id] = flat_arr
+
+            kr, ke, ka, _ = split_eval_keys(int(pair_eval_seed) + int(s_val))
+            if env.num_agents == 2:
+                pair_fn = make_hanabi_pair_evaluator(
+                    env, actor_net, actor_net,
+                    int(cfg_eff["GRU_HIDDEN_DIM"]), int(cfg_eff["GRU_HIDDEN_DIM"]),
+                    n_eval_envs=eval_envs, eval_steps=eval_steps, deterministic=deterministic,
+                )
+                stats = summarize_hanabi_rollout(
+                    pair_fn.rollout_complete(actor_params, actor_params, kr, ke, ka),
+                    gamma=float(cfg_eff["GAMMA"]), require_complete_episodes=True,
+                )
+            else:
+                sp_fn = make_hanabi_selfplay_evaluator(
+                    env, actor_net, int(cfg_eff["GRU_HIDDEN_DIM"]),
+                    n_eval_envs=eval_envs, eval_steps=eval_steps, deterministic=deterministic,
+                )
+                stats = summarize_hanabi_selfplay_rollout(
+                    sp_fn.rollout_complete(actor_params, kr, ke, ka),
+                    gamma=float(cfg_eff["GAMMA"]), require_complete_episodes=True,
+                )
+            rows.append({"run_id": run_id, "seed": s_val, "eval_envs": eval_envs, **stats})
+
+    weight_diffs: list[dict[str, Any]] = []
+    for s_val, r_map in sorted(params_by_seed.items()):
+        rids = sorted(r_map.keys())
+        for i in range(len(rids)):
+            for j in range(i + 1, len(rids)):
+                a, b = r_map[rids[i]], r_map[rids[j]]
+                if a.shape != b.shape:
+                    continue
+                max_abs = float(np.max(np.abs(a - b)))
+                weight_diffs.append({"seed": s_val, "arm_a": rids[i], "arm_b": rids[j], "max_abs_param_diff": max_abs})
+
+    out = {"rows": rows, "pairwise_param_diffs": weight_diffs}
+    (ckpt_dir / "reeval_paired_summary.json").write_text(json.dumps(out, indent=2) + "\n")
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     args_list = list(sys.argv[1:] if argv is None else argv)
-    if args_list and args_list[0] in {"train", "eval-checkpoint", "aggregate"}:
+    if args_list and args_list[0] in {"train", "eval-checkpoint", "reeval-dir", "aggregate"}:
         cmd = args_list[0]
         rest = args_list[1:]
     else:
@@ -695,6 +868,19 @@ def main(argv: list[str] | None = None) -> None:
         a = p.parse_args(rest)
         evaluate_saved_checkpoint(
             a.checkpoint, a.config, a.run_id, a.seed, a.eval_envs, a.eval_steps, a.deterministic
+        )
+    elif cmd == "reeval-dir":
+        p = argparse.ArgumentParser(description="Re-evaluate all checkpoints in dir under paired complete episodes")
+        p.add_argument("--ckpt-dir", type=Path, required=True)
+        p.add_argument("--config", type=Path, required=True)
+        p.add_argument("--eval-envs", type=int, default=512)
+        p.add_argument("--eval-steps", type=int, default=128)
+        p.add_argument("--deterministic", action="store_true")
+        p.add_argument("--pair-eval-seed", type=int, default=990_000)
+        a = p.parse_args(rest)
+        reevaluate_checkpoint_dir(
+            a.ckpt_dir, a.config, eval_envs=a.eval_envs, eval_steps=a.eval_steps,
+            deterministic=a.deterministic, pair_eval_seed=a.pair_eval_seed,
         )
     else:
         p = argparse.ArgumentParser(description="Aggregate Hanabi experiment outputs")

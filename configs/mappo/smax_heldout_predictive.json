@@ -1,0 +1,57 @@
+{
+  "seed": 8500,
+  "runs": [
+    {
+      "run_id": "smax_2s3z_nom_g1_pred",
+      "regime": "nominal",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "eval_steps": 128,
+      "max_diag_updates": 8,
+      "require_complete_episodes": true,
+      "include_wins": true,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "ACTOR_ARCH": "rnn",
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "SHARE_ACTOR_PARAMS": true,
+        "NUM_ENVS": 32,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "UPDATE_EPOCHS": 8,
+        "CRITIC_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.002,
+        "CLIP_EPS": 0.2
+      }
+    },
+    {
+      "run_id": "smax_2s3z_stress_g1_pred",
+      "regime": "stress",
+      "seeds": [0, 1, 2],
+      "eval_envs": 64,
+      "eval_steps": 128,
+      "max_diag_updates": 8,
+      "require_complete_episodes": true,
+      "include_wins": true,
+      "mappo": {
+        "ENV_NAME": "HeuristicEnemySMAX",
+        "ENV_KWARGS": {"map_name": "2s3z"},
+        "ACTOR_ARCH": "rnn",
+        "FC_DIM_SIZE": 128,
+        "GRU_HIDDEN_DIM": 128,
+        "SHARE_ACTOR_PARAMS": true,
+        "NUM_ENVS": 32,
+        "NUM_STEPS": 128,
+        "TOTAL_TIMESTEPS": 524288,
+        "UPDATE_EPOCHS": 8,
+        "CRITIC_EPOCHS": 4,
+        "NUM_MINIBATCHES": 4,
+        "LR": 0.006,
+        "CLIP_EPS": 0.3
+      }
+    }
+  ]
+}

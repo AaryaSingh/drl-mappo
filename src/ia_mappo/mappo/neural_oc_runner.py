@@ -466,15 +466,10 @@ def run_neural_oc_experiment(config_spec: dict[str, Any], output_dir: Path) -> d
                             gamma=float(cfg_ctx["GAMMA"]), wins_old=w_old_c2,
                             require_complete_episodes=req_comp,
                         )
-                        c1_comp = float(ev_c1["diff_complete_disc_ep_return"])
-                        ev_c1_diff = c1_comp if np.isfinite(c1_comp) else float(ev_c1["diff_disc_ep_return"])
-                        c1_se = float(ev_c1["diff_complete_disc_ep_se"])
-                        ev_c1_se = c1_se if np.isfinite(c1_se) else float(ev_c1["diff_disc_ep_se"])
-
-                        c2_comp = float(ev_c2["diff_complete_disc_ep_return"])
-                        ev_c2_diff = c2_comp if np.isfinite(c2_comp) else float(ev_c2["diff_disc_ep_return"])
-                        c2_se = float(ev_c2["diff_complete_disc_ep_se"])
-                        ev_c2_se = c2_se if np.isfinite(c2_se) else float(ev_c2["diff_disc_ep_se"])
+                        ev_c1_diff = float(ev_c1["diff_complete_disc_ep_return"])
+                        ev_c1_se = float(ev_c1["diff_complete_disc_ep_se"])
+                        ev_c2_diff = float(ev_c2["diff_complete_disc_ep_return"])
+                        ev_c2_se = float(ev_c2["diff_complete_disc_ep_se"])
 
                     # Optimism corrections (epoch-0 strictly == 0.0)
                     if ep_idx == 0:

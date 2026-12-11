@@ -152,8 +152,12 @@ def analyze_neural_oc_results(
             "earlier_beats_final_c2": int(c2_vals[e_oracle_c1_idx] > c2_vals[e_final_idx]),
             "oracle_c2_at_c1": float(c2_vals[e_oracle_c1_idx]),
             "oracle_c2_raw": float(c2_vals[e_oracle_c2_idx]),
+            "oracle_c1_raw": float(c1_vals[e_oracle_c1_idx]),
+            "winners_curse_gap": float(c1_vals[e_oracle_c1_idx] - c2_vals[e_oracle_c1_idx]),
             "final_c2": float(c2_vals[e_final_idx]),
             "headroom_c2": float(c2_vals[e_oracle_c1_idx] - c2_vals[e_final_idx]),
+            "within_corr_ho_gae_c2": _safe_corr(np.array([float(x["score_ho_gae"]) for x in grp_s]), c2_vals),
+            "within_corr_ho_mc_c2": _safe_corr(np.array([float(x["score_ho_mc"]) for x in grp_s]), c2_vals),
         }
         for sel_name, col in selectors:
             if col is None:
@@ -173,6 +177,27 @@ def analyze_neural_oc_results(
     headroom_summary: list[dict[str, Any]] = []
     for run_id, recs in headroom_by_run.items():
         hr_m, hr_lo, hr_hi = _bootstrap_mean_ci(np.array([r["headroom_c2"] for r in recs]))
+        wc_m, wc_lo, wc_hi = _bootstrap_mean_ci(np.array([r["winners_curse_gap"] for r in recs]))
+        corr_gae = np.array([r["within_corr_ho_gae_c2"] for r in recs], dtype=np.float64)
+        corr_mc = np.array([r["within_corr_ho_mc_c2"] for r in recs], dtype=np.float64)
+        # Incremental partial corr of ho_gae_g1 vs eval_delta_j_c2 controlling for (actor_epoch, kl, update_step)
+        r_run = [r for r in by_run[run_id] if int(r["actor_epoch"]) > 0]
+        partial_r = float("nan")
+        if len(r_run) >= 6:
+            X_ctrl = np.column_stack([
+                np.ones(len(r_run)),
+                np.array([float(r["actor_epoch"]) for r in r_run]),
+                np.array([float(r["train_reverse_kl"]) for r in r_run]),
+                np.array([float(r["update_step"]) for r in r_run]),
+            ])
+            g_ho = np.array([float(r["score_ho_gae"]) for r in r_run])
+            y_c2 = np.array([float(r["eval_delta_j_c2"]) for r in r_run])
+            fin_p = np.all(np.isfinite(X_ctrl), axis=1) & np.isfinite(g_ho) & np.isfinite(y_c2)
+            if np.sum(fin_p) >= 6:
+                Xc, gc, yc = X_ctrl[fin_p], g_ho[fin_p], y_c2[fin_p]
+                res_g = gc - Xc @ np.linalg.lstsq(Xc, gc, rcond=None)[0]
+                res_y = yc - Xc @ np.linalg.lstsq(Xc, yc, rcond=None)[0]
+                partial_r = _safe_corr(res_g, res_y)
         row_out: dict[str, Any] = {
             "run_id": run_id,
             "n_updates": len(recs),
@@ -180,6 +205,11 @@ def analyze_neural_oc_results(
             "earlier_beats_final_c2_rate": float(np.mean([r["earlier_beats_final_c2"] for r in recs])),
             "oracle_headroom_c2_mean": hr_m,
             "oracle_headroom_c2_ci95": [hr_lo, hr_hi],
+            "winners_curse_c1_minus_c2_mean": wc_m,
+            "winners_curse_c1_minus_c2_ci95": [wc_lo, wc_hi],
+            "mean_within_corr_ho_gae_c2": float(np.nanmean(corr_gae)) if np.any(np.isfinite(corr_gae)) else float("nan"),
+            "mean_within_corr_ho_mc_c2": float(np.nanmean(corr_mc)) if np.any(np.isfinite(corr_mc)) else float("nan"),
+            "partial_corr_ho_gae_given_ep_kl_stage": partial_r,
             "selectors": {},
         }
         for sel_name, _ in selectors:
